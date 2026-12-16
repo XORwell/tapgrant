@@ -96,9 +96,35 @@ def test_expired(store, policy):
     device_code, _, _ = core.start(store, policy, client_id="cli_1", scope="read", resource="https://example.com/api", verification_uri="https://example.com/connect", now=0)
     result = core.poll(store, device_code, "cli_1", now=700)
     assert isinstance(result, core.Expired)
+    # Second poll after deletion is invalid_grant
+    assert isinstance(core.poll(store, device_code, "cli_1", now=705), core.InvalidGrant)
 
 
 def test_wrong_client_id(store, policy):
     device_code, _, _ = core.start(store, policy, client_id="cli_1", scope="read", resource="https://example.com/api", verification_uri="https://example.com/connect", now=0)
     result = core.poll(store, device_code, "cli_2", now=10)
-    assert isinstance(result, core.Expired)
+    assert isinstance(result, core.InvalidGrant)
+    # Original client's session is still intact
+    assert isinstance(core.poll(store, device_code, "cli_1", now=10), core.Pending)
+
+
+def test_unknown_device_code(store, policy):
+    assert isinstance(core.poll(store, "tgd_nonexistent", "cli_1", now=10), core.InvalidGrant)
+
+
+def test_custom_prefixes(store):
+    policy = Policy(
+        link_mode="single_use",
+        code_mode="compare_only",
+        device_code_prefix="tpd_",
+        link_secret_prefix="tpv_",
+        seat_prefix="tpv_",
+    )
+    device_code, link_secret, response = core.start(
+        store, policy, client_id="cli_1", scope="read", resource="https://example.com/api", verification_uri="https://example.com/connect", now=0
+    )
+    assert device_code.startswith("tpd_")
+    assert link_secret.startswith("tpv_")
+    assert response["verification_uri_complete"].startswith("https://example.com/connect?c=tpv_")
+    seat = core.open_link(store, policy, link_secret, now=10)
+    assert seat is not None and seat.startswith("tpv_")

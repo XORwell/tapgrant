@@ -24,6 +24,9 @@ class Policy:
     expires_in: int = 600
     interval: int = 5
     slower_interval_step: int = 5
+    device_code_prefix: str = "tgd_"
+    link_secret_prefix: str = "tgv_"
+    seat_prefix: str = "tgs_"
 
     @classmethod
     def link_only(cls) -> "Policy":
@@ -97,4 +100,9 @@ class Expired:
     pass
 
 
-PollResult = Approved | Pending | SlowDown | Denied | Expired
+@dataclass
+class InvalidGrant:
+    pass
+
+
+PollResult = Approved | Pending | SlowDown | Denied | Expired | InvalidGrant

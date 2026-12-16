@@ -8,11 +8,9 @@ import time
 from typing import Any
 from urllib.parse import urlencode
 
-from .models import Approved, Denied, DeviceSession, DeviceState, Expired, Pending, Policy, PollResult, SlowDown
+from .models import Approved, Denied, DeviceSession, DeviceState, Expired, InvalidGrant, Pending, Policy, PollResult, SlowDown
 from .store import DeviceStore
 
-DEVICE_CODE_PREFIX = "tgd_"
-LINK_PREFIX = "tgv_"
 USER_CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ2345679"
 
 
@@ -47,8 +45,8 @@ def start(
     Returns (device_code, link_secret, public_response_dict).
     """
     now = now if now is not None else _now()
-    device_code = _random_token(DEVICE_CODE_PREFIX)
-    link_secret = _random_token(LINK_PREFIX)
+    device_code = _random_token(policy.device_code_prefix)
+    link_secret = _random_token(policy.link_secret_prefix)
     user_code = make_user_code() if policy.code_mode != "none" else ""
 
     session = DeviceSession(
@@ -86,13 +84,12 @@ def open_link(
 ) -> str | None:
     """A browser opened the verification link. Returns a seat secret or None."""
     now = now if now is not None else _now()
-    store.expire_old(now)
     link_hash = _hash(link_secret)
     session = store.get_by_link_hash(link_hash)
     if session is None or session.state != DeviceState.WAITING or session.until <= now:
         return None
 
-    seat = _random_token("tgs_")
+    seat = _random_token(policy.seat_prefix)
     session.seat_hash = _hash(seat)
     if policy.link_mode == "single_use":
         session.link_hash = None
@@ -107,7 +104,6 @@ def get_seated(
 ) -> DeviceSession | None:
     """Return the session bound to this browser seat, if still waiting."""
     now = now if now is not None else _now()
-    store.expire_old(now)
     session = store.get_by_seat_hash(_hash(seat))
     if session is None or session.state != DeviceState.WAITING or session.until <= now:
         return None
@@ -148,12 +144,11 @@ def poll(
 ) -> PollResult:
     """Poll for the result of a device authorization session."""
     now = now if now is not None else _now()
-    store.expire_old(now)
     session = store.get_by_device_hash(_hash(device_code))
 
     if session is None or session.client_id != client_id:
         # Do not reveal existence of another client's session.
-        return Expired()
+        return InvalidGrant()
 
     if session.until <= now:
         store.delete(session)

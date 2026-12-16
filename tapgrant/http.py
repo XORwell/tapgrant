@@ -8,7 +8,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
 from . import core, page
-from .models import Approved, Denied, DeviceSession, DeviceState, Expired, Pending, Policy, SlowDown
+from .models import Approved, Denied, DeviceSession, DeviceState, Expired, InvalidGrant, Pending, Policy, SlowDown
 from .store import DeviceStore
 
 
@@ -234,6 +234,8 @@ class TapGrant:
             return self._json_error("access_denied", "the person said no", 400)
         if isinstance(result, Expired):
             return self._json_error("expired_token", "device code expired", 400)
+        if isinstance(result, InvalidGrant):
+            return self._json_error("invalid_grant", "device code is invalid", 400)
         if isinstance(result, SlowDown):
             return self._json_error("slow_down", f"ask every {result.interval} seconds", 429)
         return self._json_error("authorization_pending", "the person has not answered yet", 202)
@@ -295,6 +297,9 @@ class TapGrant:
             if isinstance(result, Expired):
                 from fastapi import HTTPException
                 raise HTTPException(status_code=400, detail={"error": "expired_token", "error_description": "device code expired"})
+            if isinstance(result, InvalidGrant):
+                from fastapi import HTTPException
+                raise HTTPException(status_code=400, detail={"error": "invalid_grant", "error_description": "device code is invalid"})
             if isinstance(result, SlowDown):
                 from fastapi import HTTPException
                 raise HTTPException(status_code=429, detail={"error": "slow_down", "error_description": f"ask every {result.interval} seconds"})
