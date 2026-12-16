@@ -1,21 +1,37 @@
 # tapgrant
 
-Plug-and-play [OAuth 2.0 Device Authorization Grant](https://tools.ietf.org/html/rfc8628) (RFC 8628) with a bound, single-use verification link instead of typed user codes.
+**Let AI agents, MCP servers, and CLIs ask your users for 1-tap approval — using the login your app already has.**
 
-The assistant runs on a device without a browser. The human has a browser. `tapgrant` connects them with one link and one confirmation click.
+No static API keys to copy-paste. No broken `localhost` OAuth redirects. No heavyweight identity provider. Your agent shows a QR code or single-use link; your user opens it on their phone, sees what the agent wants to do in plain language, and taps **Allow**.
+
+*(Built on the proven [OAuth 2.0 Device Authorization Grant](https://tools.ietf.org/html/rfc8628) (RFC 8628), upgraded with single-use links, browser binding, and per-action step-up approval.)*
 
 ![tapgrant in action](docs/demo.gif)
 
-## Why tapgrant?
+## Who is this for?
 
-**Drop-in approval layer on top of your existing login — not another identity provider.**
+`tapgrant` is built for developers who **already have a web app or API with user accounts** and now want AI agents or CLI tools to act on a user's behalf safely:
 
-Most tools decide *who a user is* (auth) or *whether an app gets broad standing access* (OAuth). `tapgrant` fills the gap for AI agents and CLIs: redirect-free pairing + 1-tap single-use links + browser binding + per-action step-up before irreversible actions.
+- **Web & SaaS builders exposing an API or MCP server** — let users connect Claude, Cursor, ChatGPT, or custom agents to their account with one tap instead of hunting for static API keys.
+- **CLI, bot & headless-tool authors** — authenticate users from terminals, SSH sessions, Slack/Telegram bots, Docker containers, or IoT devices where browser callbacks (`localhost:…`) fail.
+- **Teams building high-stakes AI workflows** — let an agent read and draft freely, then require a fresh 1-tap **step-up approval** on the user's phone before anything irreversible (sending an email, submitting an application, deleting records, or spending money).
+
+**When *not* to use `tapgrant`:** if you don't have user accounts yet and need a full Identity Provider (signup flows, passwords, SAML/SSO, user directory), use Auth0, Keycloak, Clerk, or Better Auth. `tapgrant` is the lightweight approval layer you drop *on top of* your existing login.
+
+## Why use tapgrant?
+
+- **Better UX than API keys or 8-char codes:** users scan a QR code or tap a link in the browser where they are already signed in — zero typing.
+- **Human-readable consent, not cryptic scopes:** show real consequences tagged by reversibility (`R` Readable, `C` Changeable, `I` Irreversible) instead of `write:orders`.
+- **Safe against common device-flow attacks:** links work **once**, burn on first open, bind to that browser via an `HttpOnly` seat cookie, and all secrets are stored only as SHA-256 hashes.
+- **Zero dependencies, zero lock-in:** drops into your existing Python or TypeScript backend in ~20 lines — or runs next to Go, Rust, PHP, or Java as a tiny self-hosted Docker sidecar.
+
+### How it compares
 
 | Existing approach | Built for | How `tapgrant` differs |
 |---|---|---|
+| **Static API keys** | Scripts and server-to-server jobs | No long-lived secrets copy-pasted into prompts; users approve scoped access per agent and per irreversible action. |
 | **Auth0, Keycloak, Ory Hydra** | Full Identity Providers (separate server, user DB, OIDC/OAuth stack) | `tapgrant` does **not** replace your login. Drop it onto your existing session auth in ~20 lines, zero runtime dependencies. |
-| **Classic RFC 8628 Device Flow** *(e.g. `gh auth`, smart TVs)* | Typing 8-char codes on browsers for opaque scopes (`repo:write`) | Replaces typing with a **single-use link + browser seat cookie** (phishing-resistant), human-readable **consequence cards (`R`/`C`/`I`)**, and **step-up approvals** for irreversible actions. |
+| **Classic RFC 8628 Device Flow** *(e.g. `gh auth`, smart TVs)* | Typing 8-char codes on browsers for opaque scopes (`repo:write`) | Replaces typing with a **single-use link/QR + browser seat cookie** (phishing-resistant), human-readable **consequence cards (`R`/`C`/`I`)**, and **step-up approvals** for irreversible actions. |
 | **MCP OAuth / Auth Code + PKCE** | Local browser redirects (`localhost:…`, custom URI schemes) | Needs **no redirect URI** — works identically from headless agents, SSH, bots, cron jobs, and mobile devices. |
 | **Magic-link libraries** | Signing a human into their own browser | Delegates scoped, auditable capabilities to a **separate polling agent** and supports one-shot step-up approvals. |
 | **OpenID CIBA** | Enterprise/banking backchannel push auth | Captures the practical 90% in a tiny self-hosted protocol instead of full IdP/JWT/push infrastructure. |
@@ -58,7 +74,7 @@ sequenceDiagram
     A->>S: POST /oauth/device<br/>client_id, scope, resource
     S-->>A: device_code, user_code, verification_uri_complete, interval
 
-    Note over A,P: Agent shows 1-use link + compare code (e.g. K7M9-P4Q2)
+    Note over A,P: Agent shows QR / 1-use link + compare code (e.g. K7M-P4Q)
 
     P->>S: GET /oauth/connect?c=<link_secret>
     S-->>P: 303 Redirect + Set-Cookie: tapgrant_seat<br/>(link consumed once)
