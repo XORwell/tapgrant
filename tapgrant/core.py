@@ -11,6 +11,17 @@ from contextlib import AbstractContextManager
 from typing import Any
 from urllib.parse import urlencode
 
+from ._spec import (
+    DEFAULT_DEVICE_CODE_BYTES,
+    DEFAULT_LINK_SECRET_BYTES,
+    DEFAULT_QUERY_PARAM,
+    DEFAULT_SEAT_BYTES,
+    GRANT_PURPOSES,
+    USER_CODE_ALPHABET,
+    USER_CODE_GROUP_SIZE,
+    USER_CODE_LENGTH,
+    USER_CODE_SEPARATOR,
+)
 from .models import (
     Approved,
     Denied,
@@ -26,8 +37,6 @@ from .models import (
     SlowDown,
 )
 from .store import DeviceStore
-
-USER_CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ2345679"
 
 # In-process fallback lock for custom DeviceStore implementations that do not
 # expose native atomic methods or transaction().
@@ -52,8 +61,11 @@ def normalize_user_code(code: str) -> str:
 
 
 def make_user_code() -> str:
-    said = "".join(secrets.choice(USER_CODE_ALPHABET) for _ in range(6))
-    return f"{said[:3]}-{said[3:]}"
+    said = "".join(secrets.choice(USER_CODE_ALPHABET) for _ in range(USER_CODE_LENGTH))
+    if USER_CODE_GROUP_SIZE > 0 and USER_CODE_GROUP_SIZE < USER_CODE_LENGTH:
+        groups = [said[i : i + USER_CODE_GROUP_SIZE] for i in range(0, len(said), USER_CODE_GROUP_SIZE)]
+        return USER_CODE_SEPARATOR.join(groups)
+    return said
 
 
 def _store_tx(store: DeviceStore) -> AbstractContextManager[None]:
@@ -84,15 +96,15 @@ def start(
     Returns (device_code, link_secret, public_response_dict).
     """
     now = now if now is not None else _now()
-    device_code = _random_token(policy.device_code_prefix)
+    device_code = _random_token(policy.device_code_prefix, DEFAULT_DEVICE_CODE_BYTES)
     if policy.link_mode != "none":
-        link_secret = _random_token(policy.link_secret_prefix)
+        link_secret = _random_token(policy.link_secret_prefix, DEFAULT_LINK_SECRET_BYTES)
         link_hash: str | None = _hash(link_secret)
     else:
         link_secret = ""
         link_hash = None
     user_code = make_user_code() if policy.code_mode != "none" else ""
-    if purpose not in ("connect", "step_up"):
+    if purpose not in GRANT_PURPOSES:
         purpose = "connect"
 
     meta: dict[str, Any] = {"purpose": purpose}
@@ -125,7 +137,7 @@ def start(
     }
     if policy.link_mode != "none":
         sep = "&" if "?" in verification_uri else "?"
-        response["verification_uri_complete"] = f"{verification_uri}{sep}{urlencode({'c': link_secret})}"
+        response["verification_uri_complete"] = f"{verification_uri}{sep}{urlencode({DEFAULT_QUERY_PARAM: link_secret})}"
     if policy.code_mode != "none":
         response["user_code"] = user_code
     return device_code, link_secret, response
@@ -142,7 +154,7 @@ def open_link(
         return None
     now = now if now is not None else _now()
     link_hash = _hash(link_secret)
-    seat = _random_token(policy.seat_prefix)
+    seat = _random_token(policy.seat_prefix, DEFAULT_SEAT_BYTES)
     seat_hash = _hash(seat)
     single_use = policy.link_mode == "single_use"
 

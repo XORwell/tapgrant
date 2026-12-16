@@ -4,16 +4,23 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from enum import Enum
-from typing import Any, Literal
+from typing import Any
 
-RevRank = Literal["R", "C", "I"]
-GrantPurpose = Literal["connect", "step_up"]
-
-REV_LABELS = {
-    "R": "Readable — can be undone by looking away",
-    "C": "Changeable — can be reversed or compensated",
-    "I": "Irreversible — cannot be unread, unsent, or unspent",
-}
+from ._spec import (
+    CODE_MODES,
+    DEFAULT_DEVICE_CODE_PREFIX,
+    DEFAULT_EXPIRES_IN,
+    DEFAULT_INTERVAL,
+    DEFAULT_LINK_SECRET_PREFIX,
+    DEFAULT_SEAT_PREFIX,
+    DEFAULT_SLOWER_INTERVAL_STEP,
+    LINK_MODES,
+    POLICIES,
+    REV_LABELS,
+    REV_RANKS,
+    GrantPurpose,
+    RevRank,
+)
 
 
 class DeviceState(str, Enum):
@@ -43,7 +50,7 @@ class Effect:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Effect:
         rev = data.get("rev", "R")
-        if rev not in ("R", "C", "I"):
+        if rev not in REV_RANKS:
             rev = "R"
         return cls(
             id=str(data.get("id", "")),
@@ -60,17 +67,17 @@ class Policy:
     link_mode: str = "single_use"  # "single_use" | "multi_use" | "none"
     code_mode: str = "compare_only"  # "none" | "compare_only" | "type_in"
     bind_browser: bool = True
-    expires_in: int = 600
-    interval: int = 5
-    slower_interval_step: int = 5
-    device_code_prefix: str = "tgd_"
-    link_secret_prefix: str = "tgv_"
-    seat_prefix: str = "tgs_"
+    expires_in: int = DEFAULT_EXPIRES_IN
+    interval: int = DEFAULT_INTERVAL
+    slower_interval_step: int = DEFAULT_SLOWER_INTERVAL_STEP
+    device_code_prefix: str = DEFAULT_DEVICE_CODE_PREFIX
+    link_secret_prefix: str = DEFAULT_LINK_SECRET_PREFIX
+    seat_prefix: str = DEFAULT_SEAT_PREFIX
 
     def __post_init__(self) -> None:
-        if self.link_mode not in ("single_use", "multi_use", "none"):
+        if self.link_mode not in LINK_MODES:
             raise ValueError(f"invalid link_mode: {self.link_mode!r}")
-        if self.code_mode not in ("none", "compare_only", "type_in"):
+        if self.code_mode not in CODE_MODES:
             raise ValueError(f"invalid code_mode: {self.code_mode!r}")
         if self.expires_in <= 0:
             raise ValueError("expires_in must be positive")
@@ -80,24 +87,37 @@ class Policy:
             raise ValueError("slower_interval_step must be non-negative")
 
     @classmethod
+    def from_name(cls, name: str) -> Policy:
+        """Build a Policy from a named preset in spec/protocol.json."""
+        if name not in POLICIES:
+            valid = ", ".join(sorted(POLICIES))
+            raise ValueError(f"unknown policy preset {name!r}; expected one of: {valid}")
+        return cls(**POLICIES[name])
+
+    @classmethod
+    def default(cls) -> Policy:
+        """Default TapGrant policy (compare_code)."""
+        return cls(**POLICIES["default"])
+
+    @classmethod
     def link_only(cls) -> Policy:
-        """TapGrant default: one-time magic link, no user code."""
-        return cls(link_mode="single_use", code_mode="none", bind_browser=True)
+        """TapGrant link-only policy: one-time magic link, no user code."""
+        return cls(**POLICIES["link_only"])
 
     @classmethod
     def compare_code(cls) -> Policy:
         """Show the user code on both device and browser for visual comparison."""
-        return cls(link_mode="single_use", code_mode="compare_only", bind_browser=True)
+        return cls(**POLICIES["compare_code"])
 
     @classmethod
     def type_in_code(cls) -> Policy:
         """Classic RFC 8628: the user types the code into the browser."""
-        return cls(link_mode="none", code_mode="type_in", bind_browser=False)
+        return cls(**POLICIES["type_in_code"])
 
     @classmethod
     def step_up(cls) -> Policy:
         """Short-lived single-use link for one irreversible (I-rank) action."""
-        return cls(link_mode="single_use", code_mode="none", bind_browser=True, expires_in=300)
+        return cls(**POLICIES["step_up"])
 
     @classmethod
     def single_use_link(cls) -> Policy:
@@ -178,3 +198,20 @@ class InvalidGrant:
 
 
 PollResult = Approved | Pending | SlowDown | Denied | Expired | InvalidGrant
+
+__all__ = [
+    "REV_LABELS",
+    "Approved",
+    "Denied",
+    "DeviceSession",
+    "DeviceState",
+    "Effect",
+    "Expired",
+    "GrantPurpose",
+    "InvalidGrant",
+    "Pending",
+    "Policy",
+    "PollResult",
+    "RevRank",
+    "SlowDown",
+]

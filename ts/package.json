@@ -1,0 +1,30 @@
+{
+  "name": "@tapgrant/core",
+  "version": "0.1.0",
+  "description": "Zero-dependency TypeScript implementation of TapGrant (OAuth 2.0 Device Authorization Grant with bound single-use links)",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./spec": "./src/spec.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts"
+  },
+  "keywords": [
+    "oauth",
+    "oauth2",
+    "device-flow",
+    "rfc8628",
+    "tapgrant",
+    "authentication",
+    "step-up"
+  ],
+  "dependencies": {}
+}

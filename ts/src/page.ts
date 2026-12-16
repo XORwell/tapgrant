@@ -1,0 +1,184 @@
+/**
+ * Default HTML approval pages for TapGrant.
+ * All dynamic values are strictly HTML-escaped to prevent XSS.
+ */
+
+import { REV_LABELS, type RevRank } from "./spec.ts";
+import {
+  getSessionEffects,
+  getSessionPurpose,
+  getSessionSummary,
+  type DeviceSession,
+  type Effect,
+  type PageDetails,
+} from "./models.ts";
+
+/**
+ * Escape HTML special characters for safe interpolation in text and attributes.
+ */
+export function escapeHtml(value: unknown): string {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#x27;");
+}
+
+function renderEffectsBlock(effects: Effect[]): string {
+  if (effects.length === 0) {
+    return "";
+  }
+  const order: readonly RevRank[] = ["I", "C", "R"];
+  const groups: Record<RevRank, Effect[]> = { I: [], C: [], R: [] };
+  for (const effect of effects) {
+    groups[effect.rev].push(effect);
+  }
+  const parts: string[] = ['<ul class="effects">'];
+  for (const rank of order) {
+    for (const effect of groups[rank]) {
+      const irreversible = rank === "I" ? ' class="irreversible"' : "";
+      const desc = effect.description
+        ? `<br><span class="soft">${escapeHtml(effect.description)}</span>`
+        : "";
+      parts.push(
+        `<li${irreversible}><strong>${escapeHtml(effect.title)}</strong>` +
+          ` <span class="rank rank-${rank}">${rank}</span>` +
+          `<br><span class="soft">${escapeHtml(REV_LABELS[rank])}</span>${desc}</li>`,
+      );
+    }
+  }
+  parts.push("</ul>");
+  return parts.join("\n");
+}
+
+/**
+ * Render the default approval page showing action title, R/C/I consequence badges,
+ * user code (compare or type-in), and Approve/Deny POST form.
+ */
+export function renderApprovalPage(details: PageDetails): string {
+  const { session, personData, codeMode } = details;
+  const formAction = details.formAction ?? "/connect";
+  const rawName = personData["name"];
+  const name = typeof rawName === "string" && rawName.length > 0 ? rawName : null;
+  const greeting = name ? `<p>Hallo ${escapeHtml(name)}</p>` : "";
+
+  const effects = getSessionEffects(session);
+  const purpose = getSessionPurpose(session);
+  const summary = getSessionSummary(session);
+
+  let codeBlock = "";
+  let formCodeBlock = "";
+  if (codeMode === "type_in") {
+    formCodeBlock =
+      `<p>Gib den Code ein, den dein Gerät anzeigt:</p>\n` +
+      `<p><input name="user_code" autocomplete="off" placeholder="XXX-XXX" style="font: inherit; letter-spacing: .2rem; text-transform: uppercase; padding: .5rem;"></p>`;
+  } else if (codeMode !== "none") {
+    codeBlock = `<p>Code bei deinem Gerät: <strong>${escapeHtml(session.userCode)}</strong></p>`;
+  }
+
+  let title: string;
+  let lead: string;
+  let yesLabel: string;
+  let bodyEffects: string;
+
+  if (purpose === "step_up") {
+    title = "Diese Aktion erlauben";
+    lead = summary
+      ? `<p>${escapeHtml(summary)}</p>`
+      : "<p>Eine Aktion braucht dein Ja. Sie lässt sich danach nicht zurücknehmen.</p>";
+    yesLabel = "Ja, diese Aktion erlauben";
+    bodyEffects =
+      renderEffectsBlock(effects) || `<p>Scope: <code>${escapeHtml(session.scope)}</code></p>`;
+  } else {
+    title = `${escapeHtml(session.clientId)} möchte zugreifen`;
+    lead = summary ? `<p>${escapeHtml(summary)}</p>` : "";
+    yesLabel = "Ja, erlauben";
+    bodyEffects =
+      effects.length > 0
+        ? renderEffectsBlock(effects)
+        : `<p>Scope: <code>${escapeHtml(session.scope)}</code></p>`;
+  }
+
+  const pageTitle = purpose === "step_up" ? title : "Zugriff erlauben";
+
+  return `<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>${pageTitle}</title>
+<style>
+body { font: 1.1rem/1.4 system-ui, sans-serif; max-width: 34rem; margin: 1rem auto; padding: 0 1rem; }
+button { font: inherit; padding: .7rem 1.5rem; margin-right: .5rem; border-radius: .4rem; border: 2px solid #333; background: #fff; cursor: pointer; }
+button.yes { background: #1d6b3a; color: #fff; border-color: #1d6b3a; }
+.soft { color: #555; font-size: .95rem; }
+.effects { list-style: none; padding: 0; }
+.effects li { border: 1px solid #ddd; border-radius: .5rem; padding: .7rem .9rem; margin: .5rem 0; }
+.effects li.irreversible { border-color: #b45309; background: #fffbeb; }
+.rank { display: inline-block; font-size: .75rem; font-weight: 700; border-radius: .3rem; padding: .1rem .4rem; margin-left: .3rem; }
+.rank-R { background: #e3efe6; color: #14532d; }
+.rank-C { background: #e0e7ff; color: #312e81; }
+.rank-I { background: #ffedd5; color: #9a3412; }
+input { font: inherit; }
+</style>
+</head>
+<body>
+<h1>${title}</h1>
+${greeting}
+${lead}
+${codeBlock}
+${bodyEffects}
+<p>Nur bestätigen, wenn du das gerade selbst gestartet hast.</p>
+<form method="post" action="${escapeHtml(formAction)}">
+${formCodeBlock}
+<button class="yes" name="choice" value="yes">${escapeHtml(yesLabel)}</button>
+<button name="choice" value="no">Nein</button>
+</form>
+</body>
+</html>`;
+}
+
+export function renderOpenLinkPage(verificationUri: string): string {
+  return `<!doctype html>
+<html lang="de">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<title>Link öffnen</title></head>
+<body><p>Öffne den Link von deinem Gerät: <code>${escapeHtml(verificationUri)}?c=...</code></p></body>
+</html>`;
+}
+
+export function renderNeedsLoginPage(_verificationUri: string): string {
+  return `<!doctype html>
+<html lang="de">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<title>Anmeldung nötig</title></head>
+<body><p>Bitte melde dich an, um den Zugriff zu bestätigen.</p></body>
+</html>`;
+}
+
+export function renderApprovedPage(session: DeviceSession): string {
+  const purpose = getSessionPurpose(session);
+  const heading = purpose === "step_up" ? "Erlaubt" : "Verbunden";
+  const body =
+    purpose === "step_up"
+      ? "<p>Die Aktion ist freigegeben. Dein Assistent merkt es von selbst.</p>"
+      : `<p>${escapeHtml(session.clientId)} hat jetzt Zugriff auf <code>${escapeHtml(session.scope)}</code>.</p>`;
+  return `<!doctype html>
+<html lang="de">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<title>${heading}</title></head>
+<body><h1>${heading}</h1>${body}</body>
+</html>`;
+}
+
+export function renderDeniedPage(): string {
+  return `<!doctype html>
+<html lang="de">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<title>Abgelehnt</title></head>
+<body><h1>Abgelehnt</h1><p>Der Zugriff wurde nicht erlaubt.</p></body>
+</html>`;
+}

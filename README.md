@@ -6,6 +6,35 @@ The assistant runs on a device without a browser. The human has a browser. `tapg
 
 ![tapgrant in action](docs/demo.gif)
 
+## Why tapgrant?
+
+**Drop-in approval layer on top of your existing login — not another identity provider.**
+
+Most tools decide *who a user is* (auth) or *whether an app gets broad standing access* (OAuth). `tapgrant` fills the gap for AI agents and CLIs: redirect-free pairing + 1-tap single-use links + browser binding + per-action step-up before irreversible actions.
+
+| Existing approach | Built for | How `tapgrant` differs |
+|---|---|---|
+| **Auth0, Keycloak, Ory Hydra** | Full Identity Providers (separate server, user DB, OIDC/OAuth stack) | `tapgrant` does **not** replace your login. Drop it onto your existing session auth in ~20 lines, zero runtime dependencies. |
+| **Classic RFC 8628 Device Flow** *(e.g. `gh auth`, smart TVs)* | Typing 8-char codes on browsers for opaque scopes (`repo:write`) | Replaces typing with a **single-use link + browser seat cookie** (phishing-resistant), human-readable **consequence cards (`R`/`C`/`I`)**, and **step-up approvals** for irreversible actions. |
+| **MCP OAuth / Auth Code + PKCE** | Local browser redirects (`localhost:…`, custom URI schemes) | Needs **no redirect URI** — works identically from headless agents, SSH, bots, cron jobs, and mobile devices. |
+| **Magic-link libraries** | Signing a human into their own browser | Delegates scoped, auditable capabilities to a **separate polling agent** and supports one-shot step-up approvals. |
+| **OpenID CIBA** | Enterprise/banking backchannel push auth | Captures the practical 90% in a tiny self-hosted protocol instead of full IdP/JWT/push infrastructure. |
+| **Human-in-the-loop SaaS / agent frameworks** | Cloud approval services or framework-specific interrupts | Lives **inside your app/API**, self-hosted, zero vendor lock-in — works with Claude, Cursor, CLIs, or custom bots. |
+
+## Single source of truth
+
+The entire protocol — endpoints, error codes, HTTP status codes, security headers, policies, and test vectors — is defined once and shared dynamically across runtimes:
+
+- [`spec/protocol.json`](spec/protocol.json) — machine-readable protocol specification
+- [`scripts/codegen.py`](scripts/codegen.py) — zero-dependency generator keeping [`tapgrant/_spec.py`](tapgrant/_spec.py) and [`ts/src/spec.ts`](ts/src/spec.ts) in sync (verified in CI with `--check`)
+- [`spec/conformance.json`](spec/conformance.json) — 13 language-agnostic conformance scenarios executed identically by both the Python and TypeScript test suites
+
+| Runtime / Stack | How to use `tapgrant` | Runtime dependencies |
+|---|---|---|
+| **Python** *(FastAPI, Flask, Django, stdlib)* | `pip install tapgrant` (or `tapgrant[fastapi]`) | `0` |
+| **TypeScript / JavaScript** *(Node 22+, Bun, Deno, Workers, Next.js, Hono)* | Native Web-Standard `Request`/`Response` package in [`ts/`](ts/) | `0` |
+| **Go, Rust, PHP, Ruby, Java, .NET** | Run `tapgrant serve` or the included [`Dockerfile`](Dockerfile) as a sidecar (or implement natively against `spec/conformance.json`) | `0` |
+
 ## The three modes
 
 `tapgrant` is not tied to one UX. Pick the policy that fits your app and threat model.
@@ -107,6 +136,8 @@ pip install tapgrant[fastapi]
 
 ## Quickstart
 
+### Python (FastAPI or stdlib)
+
 ```python
 from fastapi import FastAPI
 from tapgrant import TapGrant, SQLiteStore, Policy
@@ -135,6 +166,64 @@ tg = TapGrant(
 
 app.include_router(tg.router, prefix="/oauth")
 ```
+
+### TypeScript (zero dependencies — Node 22+, Bun, Deno, Workers, Next.js, Hono)
+
+The [`ts/`](ts/) package uses standard Web Crypto and Fetch `Request`/`Response` with **zero runtime dependencies**:
+
+```ts
+import { MemoryStore, Policy, TapGrant } from "./ts/src/index.ts";
+
+const tg = new TapGrant({
+  store: new MemoryStore(),
+  policy: Policy.compareCode(),
+  verificationUri: "https://example.com/oauth/connect",
+  prefix: "/oauth",
+  getPerson: async (req) => {
+    // Read your existing session cookie / auth header, or return null if logged out.
+    const id = req.headers.get("x-user-id");
+    return id ? { id, data: { name: id } } : null;
+  },
+  onApprove: async (session, ctx) => ({
+    access_token: `tok_${ctx.personId}_${session.scope}`,
+    token_type: "Bearer",
+  }),
+});
+
+// Plug directly into Bun.serve, Deno.serve, Cloudflare Workers, Hono, or Next.js Route Handlers:
+export default {
+  fetch: (request: Request) => tg.handle(request),
+};
+```
+
+### Standalone HTTP sidecar (Go, Rust, PHP, Ruby, Java, …)
+
+Run the built-in zero-dependency HTTP sidecar next to any backend — locally or via Docker:
+
+```bash
+# CLI (uses Python stdlib ThreadingHTTPServer + SQLite WAL)
+tapgrant serve \
+  --host 127.0.0.1 \
+  --port 8080 \
+  --base-url https://app.example \
+  --prefix /oauth \
+  --db /data/tapgrant.db \
+  --approve-webhook http://127.0.0.1:3000/internal/tapgrant-approve
+```
+
+Or with Docker (non-root `python:3.12-slim` image with built-in `/healthz` healthcheck):
+
+```bash
+docker build -t tapgrant .
+docker run -p 8080:8080 \
+  -e TAPGRANT_BASE_URL=https://app.example \
+  -e TAPGRANT_PREFIX=/oauth \
+  -e TAPGRANT_APPROVE_WEBHOOK=http://host.docker.internal:3000/internal/tapgrant-approve \
+  -v tapgrant-data:/data \
+  tapgrant
+```
+
+Put your existing reverse proxy or app in front of `/oauth/connect` to inject the logged-in user ID via `X-Tapgrant-Person` (configurable via `TAPGRANT_PERSON_HEADER`). On approval, `tapgrant` calls `TAPGRANT_APPROVE_WEBHOOK` with the approved session so your Go/Rust/PHP backend mints its own token.
 
 ## Policies
 
@@ -223,11 +312,10 @@ _, _, step = core.start(
 
 ## Using tapgrant from TypeScript, Go, Rust, PHP, or other languages
 
-The wire protocol is plain HTTP — standard `application/x-www-form-urlencoded` requests and JSON responses (RFC 8628 plus a single-use link and browser seat cookie) — so any language works out of the box. You have two options:
+The wire protocol is plain HTTP — standard `application/x-www-form-urlencoded` requests and JSON responses (RFC 8628 plus a single-use link and browser seat cookie) — so any language works out of the box:
 
-### Option A: Call a `tapgrant` HTTP sidecar (or any `tapgrant`-powered server)
-
-Run `tapgrant` behind FastAPI/Uvicorn as a tiny auth sidecar (or call an existing `tapgrant` server directly). Any CLI, agent, or backend starts the flow with `POST /oauth/device` and polls `POST /oauth/token`:
+- **Server side:** use the Python package, the zero-dependency TypeScript package in [`ts/`](ts/), or the standalone `tapgrant serve` / Docker HTTP sidecar above.
+- **Client / Agent side:** any CLI, bot, or backend starts the flow with `POST /oauth/device` and polls `POST /oauth/token`:
 
 #### TypeScript (`fetch`)
 
@@ -405,9 +493,9 @@ while (true) {
 }
 ```
 
-### Option B: Implement the protocol directly (~400 lines in any language)
+### Implementing natively in another language (verified by `spec/conformance.json`)
 
-Because `tapgrant` has no framework magic, you can also port the server side natively into Go, TypeScript, Rust, or PHP in ~400 lines. Expose the **3 core endpoints**:
+Want a native Go, Rust, or PHP server without running the sidecar? Start from [`spec/protocol.json`](spec/protocol.json) and validate your implementation against the 13 scenarios in [`spec/conformance.json`](spec/conformance.json). Expose the **3 core endpoints**:
 
 1. `POST /oauth/device` — mint `device_code`, `link_secret`, and optional `user_code`; store the session in `waiting` state and return the RFC 8628 JSON payload.
 2. `GET` / `POST /oauth/connect` — redeem `?c=<link_secret>` into a browser seat cookie, render the approval page (showing the compare code and human-readable `R`/`C`/`I` effects), and record `approved` (with your app's token payload) or `denied`.
@@ -480,7 +568,15 @@ For apps you build yourself and control the assistant, `link_only` is often enou
 ## Development
 
 ```bash
+# Verify generated Python & TypeScript spec modules match spec/protocol.json
+python scripts/codegen.py --check
+
+# Run Python lint + unit, HTTP, sidecar, and conformance tests
+ruff check .
 python -m pytest tests/ -q
+
+# Run zero-dependency TypeScript conformance & HTTP tests (Node 22+, no npm install)
+node --experimental-strip-types --test ts/test/conformance.test.ts
 ```
 
 ## License

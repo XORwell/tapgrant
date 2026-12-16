@@ -1,0 +1,537 @@
+{
+  "version": "0.1.0",
+  "normalization_vectors": [
+    {
+      "inputs": ["k7m9 p4q2", "K7M9-P4Q2", "k7m9p4q2", "  k7m9-p4q2  "],
+      "expected": "K7M9P4Q2"
+    },
+    {
+      "inputs": ["bcd-fgh", "BCD FGH", "bcdfgh", " b c d - f g h "],
+      "expected": "BCDFGH"
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "happy_path_connect",
+      "description": "Happy path connect: start -> open_link -> approve -> poll returns approved with payload",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_1",
+            "scope": "read write",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "purpose": "connect",
+            "now": 1000
+          },
+          "expect": {
+            "has_device_code": true,
+            "has_link_secret": true,
+            "has_verification_uri_complete": true,
+            "has_user_code": true,
+            "expires_in": 600,
+            "interval": 5,
+            "purpose": "connect"
+          }
+        },
+        {
+          "op": "open_link",
+          "args": { "now": 1010 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "approve",
+          "args": {
+            "payload": { "access_token": "tok_happy_1", "person_id": "person_1" },
+            "now": 1015
+          },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_1", "now": 1020 },
+          "expect": {
+            "result": "approved",
+            "payload": { "access_token": "tok_happy_1", "person_id": "person_1" }
+          }
+        }
+      ]
+    },
+    {
+      "id": "single_use_link_replay",
+      "description": "Single-use link replay: opening the same link twice fails on the second call",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_1",
+            "scope": "read",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000
+          },
+          "expect": { "has_link_secret": true }
+        },
+        {
+          "op": "open_link",
+          "args": { "now": 1005 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "open_link",
+          "args": { "now": 1006 },
+          "expect": { "ok": false }
+        }
+      ]
+    },
+    {
+      "id": "denied_flow",
+      "description": "Denied flow: open_link -> deny -> poll returns denied, second poll returns invalid_grant",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_1",
+            "scope": "read",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000
+          },
+          "expect": { "has_device_code": true }
+        },
+        {
+          "op": "open_link",
+          "args": { "now": 1005 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "deny",
+          "args": { "now": 1010 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_1", "now": 1015 },
+          "expect": { "result": "denied" }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_1", "now": 1020 },
+          "expect": { "result": "invalid_grant" }
+        }
+      ]
+    },
+    {
+      "id": "pending_and_slow_down_escalation",
+      "description": "Pending + slow_down interval escalation when polling faster than interval",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_1",
+            "scope": "read",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000
+          },
+          "expect": { "interval": 5 }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_1", "now": 1000 },
+          "expect": { "result": "pending" }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_1", "now": 1002 },
+          "expect": { "result": "slow_down", "interval": 10 }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_1", "now": 1008 },
+          "expect": { "result": "slow_down", "interval": 15 }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_1", "now": 1023 },
+          "expect": { "result": "pending" }
+        }
+      ]
+    },
+    {
+      "id": "approved_token_replay",
+      "description": "Approved token replay: first poll returns approved, second poll returns invalid_grant",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_1",
+            "scope": "read",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000
+          },
+          "expect": { "has_device_code": true }
+        },
+        {
+          "op": "open_link",
+          "args": { "now": 1005 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "approve",
+          "args": { "payload": { "access_token": "tok_once" }, "now": 1010 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_1", "now": 1015 },
+          "expect": { "result": "approved", "payload": { "access_token": "tok_once" } }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_1", "now": 1020 },
+          "expect": { "result": "invalid_grant" }
+        }
+      ]
+    },
+    {
+      "id": "wrong_client_id_preserves_session",
+      "description": "Wrong client_id on poll returns invalid_grant while keeping the session intact for the real client",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_real",
+            "scope": "read",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000
+          },
+          "expect": { "has_device_code": true }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_attacker", "now": 1005 },
+          "expect": { "result": "invalid_grant" }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_real", "now": 1005 },
+          "expect": { "result": "pending" }
+        },
+        {
+          "op": "approve",
+          "args": { "payload": { "access_token": "tok_real" }, "now": 1010 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_attacker", "now": 1015 },
+          "expect": { "result": "invalid_grant" }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_real", "now": 1015 },
+          "expect": { "result": "approved", "payload": { "access_token": "tok_real" } }
+        }
+      ]
+    },
+    {
+      "id": "expired_session_rejected_everywhere",
+      "description": "Expired session fails open_link, fails approve, returns expired once on poll, then invalid_grant",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_1",
+            "scope": "read",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000
+          },
+          "expect": { "expires_in": 600 }
+        },
+        {
+          "op": "open_link",
+          "args": { "now": 1600 },
+          "expect": { "ok": false }
+        },
+        {
+          "op": "approve",
+          "args": { "payload": { "access_token": "tok_late" }, "now": 1600 },
+          "expect": { "ok": false }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_1", "now": 1600 },
+          "expect": { "result": "expired" }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_1", "now": 1605 },
+          "expect": { "result": "invalid_grant" }
+        }
+      ]
+    },
+    {
+      "id": "type_in_code_no_link_and_normalization",
+      "description": "link_mode=none (type_in_code): no verification_uri_complete, open_link rejected, normalized user_code lookup works",
+      "policy": "type_in_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_1",
+            "scope": "read",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000
+          },
+          "expect": {
+            "has_device_code": true,
+            "has_link_secret": false,
+            "has_verification_uri_complete": false,
+            "has_user_code": true
+          }
+        },
+        {
+          "op": "open_link",
+          "args": { "link_secret": "tgv_should_be_rejected", "now": 1005 },
+          "expect": { "ok": false }
+        },
+        {
+          "op": "lookup_user_code",
+          "args": { "variant": "lower_space" },
+          "expect": { "found": true }
+        },
+        {
+          "op": "lookup_user_code",
+          "args": { "variant": "no_dash" },
+          "expect": { "found": true }
+        },
+        {
+          "op": "approve",
+          "args": { "payload": { "access_token": "tok_typed" }, "now": 1010 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_1", "now": 1015 },
+          "expect": { "result": "approved", "payload": { "access_token": "tok_typed" } }
+        }
+      ]
+    },
+    {
+      "id": "code_mode_none_step_up",
+      "description": "code_mode=none (step_up): no user_code emitted, short 300s expiry, single-use link works",
+      "policy": "step_up",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_1",
+            "scope": "send",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "purpose": "step_up",
+            "summary": "Send invoice #42?",
+            "now": 1000
+          },
+          "expect": {
+            "has_device_code": true,
+            "has_link_secret": true,
+            "has_verification_uri_complete": true,
+            "has_user_code": false,
+            "expires_in": 300,
+            "purpose": "step_up"
+          }
+        },
+        {
+          "op": "open_link",
+          "args": { "now": 1005 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "approve",
+          "args": { "payload": { "step_up_ticket": "tkt_1" }, "now": 1010 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_1", "now": 1015 },
+          "expect": { "result": "approved", "payload": { "step_up_ticket": "tkt_1" } }
+        }
+      ]
+    },
+    {
+      "id": "double_decision_immutability",
+      "description": "Double-decision immutability: approve then deny returns false and leaves approval intact",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_1",
+            "scope": "read",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000
+          },
+          "expect": { "has_device_code": true }
+        },
+        {
+          "op": "open_link",
+          "args": { "now": 1005 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "approve",
+          "args": { "payload": { "access_token": "tok_original" }, "now": 1010 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "deny",
+          "args": { "now": 1012 },
+          "expect": { "ok": false }
+        },
+        {
+          "op": "approve",
+          "args": { "payload": { "access_token": "tok_overwritten" }, "now": 1013 },
+          "expect": { "ok": false }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_1", "now": 1015 },
+          "expect": { "result": "approved", "payload": { "access_token": "tok_original" } }
+        }
+      ]
+    },
+    {
+      "id": "seat_binding_and_burn_on_decision",
+      "description": "Seat binding: verify_seat succeeds for right seat, fails for wrong seat, fails after approve burns seat",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_1",
+            "scope": "read",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000
+          },
+          "expect": { "has_link_secret": true }
+        },
+        {
+          "op": "open_link",
+          "args": { "now": 1005 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "verify_seat",
+          "args": { "now": 1006 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "verify_seat",
+          "args": { "seat": "tgs_wrong_seat_secret", "now": 1006 },
+          "expect": { "ok": false }
+        },
+        {
+          "op": "approve",
+          "args": { "payload": { "access_token": "tok_seated" }, "now": 1010 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "verify_seat",
+          "args": { "now": 1011 },
+          "expect": { "ok": false }
+        }
+      ]
+    },
+    {
+      "id": "user_code_normalization_vectors",
+      "description": "user_code normalization: case, spaces, and hyphens all normalize to identical uppercase code",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "normalize_user_code",
+          "args": { "input": "k7m9 p4q2" },
+          "expect": { "output": "K7M9P4Q2" }
+        },
+        {
+          "op": "normalize_user_code",
+          "args": { "input": "K7M9-P4Q2" },
+          "expect": { "output": "K7M9P4Q2" }
+        },
+        {
+          "op": "normalize_user_code",
+          "args": { "input": "k7m9p4q2" },
+          "expect": { "output": "K7M9P4Q2" }
+        },
+        {
+          "op": "normalize_user_code",
+          "args": { "input": "  bcd - fgh  " },
+          "expect": { "output": "BCDFGH" }
+        }
+      ]
+    },
+    {
+      "id": "deny_burns_seat_and_prevents_approve",
+      "description": "Denying a seated session burns the seat and prevents subsequent approval",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_1",
+            "scope": "read",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000
+          },
+          "expect": { "has_link_secret": true }
+        },
+        {
+          "op": "open_link",
+          "args": { "now": 1005 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "verify_seat",
+          "args": { "now": 1006 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "deny",
+          "args": { "now": 1010 },
+          "expect": { "ok": true }
+        },
+        {
+          "op": "verify_seat",
+          "args": { "now": 1011 },
+          "expect": { "ok": false }
+        },
+        {
+          "op": "approve",
+          "args": { "payload": { "access_token": "tok_never" }, "now": 1012 },
+          "expect": { "ok": false }
+        },
+        {
+          "op": "poll",
+          "args": { "client_id": "cli_1", "now": 1015 },
+          "expect": { "result": "denied" }
+        }
+      ]
+    }
+  ]
+}

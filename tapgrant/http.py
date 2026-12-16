@@ -12,6 +12,13 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from . import core, page
+from ._spec import (
+    DEFAULT_COOKIE_NAME,
+    DEFAULT_MAX_CODE_ATTEMPTS,
+    DEFAULT_QUERY_PARAM,
+    ERROR_STATUS_CODES,
+    SECURITY_HEADERS,
+)
 from .models import (
     Approved,
     Denied,
@@ -27,24 +34,27 @@ from .store import DeviceStore, StoreFullError
 MAX_CLIENT_ID_LEN = 256
 MAX_SCOPE_LEN = 1024
 MAX_RESOURCE_LEN = 2048
-MAX_USER_CODE_ATTEMPTS = 5
+MAX_USER_CODE_ATTEMPTS = DEFAULT_MAX_CODE_ATTEMPTS
 CODE_FAILURE_WINDOW_S = 300
 MAX_TRACKED_CODE_FAILURES = 10_000
 EXPIRE_SWEEP_INTERVAL_S = 60
 
 _JSON_HEADERS = {
-    "Cache-Control": "no-store",
-    "Pragma": "no-cache",
+    "Cache-Control": SECURITY_HEADERS["Cache-Control"],
+    "Pragma": SECURITY_HEADERS["Pragma"],
+    "X-Content-Type-Options": SECURITY_HEADERS["X-Content-Type-Options"],
 }
 _HTML_HEADERS = {
-    "Cache-Control": "no-store",
-    "Referrer-Policy": "no-referrer",
-    "X-Frame-Options": "DENY",
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
+    "Cache-Control": SECURITY_HEADERS["Cache-Control"],
+    "Referrer-Policy": SECURITY_HEADERS["Referrer-Policy"],
+    "X-Frame-Options": SECURITY_HEADERS["X-Frame-Options"],
+    "X-Content-Type-Options": SECURITY_HEADERS["X-Content-Type-Options"],
+    "Content-Security-Policy": SECURITY_HEADERS["Content-Security-Policy"],
 }
 _PLAIN_HEADERS = {
-    "Cache-Control": "no-store",
-    "Referrer-Policy": "no-referrer",
+    "Cache-Control": SECURITY_HEADERS["Cache-Control"],
+    "Referrer-Policy": SECURITY_HEADERS["Referrer-Policy"],
+    "X-Content-Type-Options": SECURITY_HEADERS["X-Content-Type-Options"],
 }
 
 
@@ -79,9 +89,10 @@ class TapGrant:
         on_approved: ApprovedFn,
         get_person: PersonFn,
         render_page: PageFn | None = None,
-        cookie_name: str = "tapgrant_seat",
+        cookie_name: str = DEFAULT_COOKIE_NAME,
         cookie_max_age: int | None = None,
         max_code_attempts: int = MAX_USER_CODE_ATTEMPTS,
+        cookie_secure: bool = True,
     ) -> None:
         self.store = store
         self.policy = policy
@@ -93,16 +104,18 @@ class TapGrant:
         self.cookie_name = cookie_name
         self.cookie_max_age = policy.expires_in if cookie_max_age is None else cookie_max_age
         self.max_code_attempts = max(1, max_code_attempts)
+        self.cookie_secure = cookie_secure
         self._state_lock = threading.Lock()
         self._in_flight: set[str] = set()
         self._code_failures: dict[str, list[float]] = {}
         self._last_expire: float = 0.0
 
     def _cookie(self, value: str = "", max_age: int | None = None) -> str:
+        secure_attr = "; Secure" if self.cookie_secure else ""
         if not value:
-            return f"{self.cookie_name}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"
+            return f"{self.cookie_name}=; Path=/; Max-Age=0; HttpOnly{secure_attr}; SameSite=Lax"
         age = max_age if max_age is not None else self.cookie_max_age
-        return f"{self.cookie_name}={value}; Path=/; Max-Age={age}; HttpOnly; Secure; SameSite=Lax"
+        return f"{self.cookie_name}={value}; Path=/; Max-Age={age}; HttpOnly{secure_attr}; SameSite=Lax"
 
     def _held_seat(self, headers: dict[str, str]) -> str:
         raw = ""
@@ -254,8 +267,8 @@ class TapGrant:
         return Response(status=200, body=response, headers=dict(_JSON_HEADERS))
 
     def _connect_get(self, query: dict[str, list[str]], headers: dict[str, str]) -> Response:
-        if "c" in query:
-            link_secrets = query.get("c", [])
+        if DEFAULT_QUERY_PARAM in query:
+            link_secrets = query.get(DEFAULT_QUERY_PARAM, [])
             if len(link_secrets) != 1:
                 return Response(status=410, body="gone", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
             seat = core.open_link(self.store, self.policy, link_secrets[0])
@@ -445,14 +458,14 @@ class TapGrant:
                 headers=dict(_JSON_HEADERS),
             )
         if isinstance(result, Denied):
-            return self._json_error("access_denied", "the person said no", 400)
+            return self._json_error("access_denied", "the person said no", ERROR_STATUS_CODES["access_denied"])
         if isinstance(result, Expired):
-            return self._json_error("expired_token", "device code expired", 400)
+            return self._json_error("expired_token", "device code expired", ERROR_STATUS_CODES["expired_token"])
         if isinstance(result, InvalidGrant):
-            return self._json_error("invalid_grant", "device code is invalid", 400)
+            return self._json_error("invalid_grant", "device code is invalid", ERROR_STATUS_CODES["invalid_grant"])
         if isinstance(result, SlowDown):
-            return self._json_error("slow_down", f"ask every {result.interval} seconds", 429)
-        return self._json_error("authorization_pending", "the person has not answered yet", 202)
+            return self._json_error("slow_down", f"ask every {result.interval} seconds", ERROR_STATUS_CODES["slow_down"])
+        return self._json_error("authorization_pending", "the person has not answered yet", ERROR_STATUS_CODES["authorization_pending"])
 
     @property
     def router(self):

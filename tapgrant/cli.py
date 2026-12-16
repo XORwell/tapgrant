@@ -1,0 +1,450 @@
+"""Standalone zero-dependency HTTP sidecar for tapgrant.
+
+Run with:
+    tapgrant serve --host 127.0.0.1 --port 8080 --db :memory:
+
+Environment variables (CLI flags override env vars):
+    TAPGRANT_HOST             Bind address (default: 127.0.0.1)
+    TAPGRANT_PORT             Listen port (default: 8080)
+    TAPGRANT_BASE_URL         Public base URL (default: http://<host>:<port>)
+    TAPGRANT_PREFIX           Optional route prefix, e.g. /oauth (default: "")
+    TAPGRANT_DB               SQLite path or ":memory:" (default: tapgrant.db)
+    TAPGRANT_POLICY           Policy preset name (default: compare_code)
+    TAPGRANT_COOKIE_SECURE    "true"/"false" (default: true iff base_url is https)
+    TAPGRANT_APPROVE_WEBHOOK  Optional HTTP URL called on approval to mint tokens
+    TAPGRANT_PERSON_HEADER    Header carrying authenticated person ID (default: X-Tapgrant-Person)
+    TAPGRANT_DEMO_PERSON      Optional fallback person ID for local testing/demos
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import secrets
+import signal
+import sqlite3
+import sys
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+from . import page
+from ._spec import ENDPOINTS, POLICIES, PROTOCOL_VERSION, SECURITY_HEADERS
+from .http import Response, TapGrant
+from .models import DeviceSession, Policy
+from .store import DeviceStore
+from .stores import MemoryStore, SQLiteStore
+
+MAX_BODY_BYTES = 64 * 1024
+WEBHOOK_TIMEOUT_S = 5.0
+
+
+def _parse_bool(raw: str) -> bool:
+    val = raw.strip().lower()
+    if val in ("1", "true", "yes", "on"):
+        return True
+    if val in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"invalid boolean value: {raw!r}")
+
+
+def _normalize_prefix(prefix: str) -> str:
+    cleaned = prefix.strip()
+    if not cleaned or cleaned == "/":
+        return ""
+    if not cleaned.startswith("/"):
+        cleaned = "/" + cleaned
+    return cleaned.rstrip("/")
+
+
+@dataclass
+class SidecarConfig:
+    host: str = "127.0.0.1"
+    port: int = 8080
+    base_url: str | None = None
+    prefix: str = ""
+    db: str = "tapgrant.db"
+    policy: str = "compare_code"
+    cookie_secure: bool | None = None
+    approve_webhook: str | None = None
+    person_header: str = "X-Tapgrant-Person"
+    demo_person: str | None = None
+    quiet: bool = False
+
+    def resolved_prefix(self) -> str:
+        return _normalize_prefix(self.prefix)
+
+    def resolved_base_url(self, bound_port: int | None = None) -> str:
+        if self.base_url:
+            return self.base_url.rstrip("/")
+        port = bound_port if bound_port is not None else self.port
+        return f"http://{self.host}:{port}"
+
+    def resolved_cookie_secure(self, bound_port: int | None = None) -> bool:
+        if self.cookie_secure is not None:
+            return self.cookie_secure
+        return self.resolved_base_url(bound_port).lower().startswith("https://")
+
+
+def _call_approve_webhook(url: str, session: DeviceSession) -> dict[str, Any]:
+    body = json.dumps(
+        {
+            "device_hash": session.device_hash,
+            "client_id": session.client_id,
+            "scope": session.scope,
+            "resource": session.resource,
+            "purpose": session.purpose,
+            "summary": session.summary,
+            "effects": [effect.to_dict() for effect in session.effects],
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=WEBHOOK_TIMEOUT_S) as resp:
+        raw = resp.read().decode("utf-8")
+    data = json.loads(raw) if raw.strip() else {}
+    if not isinstance(data, dict):
+        raise TypeError("approve webhook must return a JSON object")
+    return data
+
+
+def _open_store(db: str) -> tuple[DeviceStore, sqlite3.Connection | None]:
+    if db == ":memory:":
+        return MemoryStore(), None
+    db_path = Path(db)
+    if db_path.parent and str(db_path.parent) not in ("", "."):
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path, check_same_thread=False)
+    return SQLiteStore(conn), conn
+
+
+def build_tapgrant(
+    config: SidecarConfig,
+    *,
+    bound_port: int | None = None,
+) -> tuple[TapGrant, sqlite3.Connection | None]:
+    store, conn = _open_store(config.db)
+    policy = Policy.from_name(config.policy)
+    prefix = config.resolved_prefix()
+    base_url = config.resolved_base_url(bound_port)
+    connect_path = f"{prefix}{ENDPOINTS['connect']['path']}"
+    verification_uri = f"{base_url}{connect_path}"
+    cookie_secure = config.resolved_cookie_secure(bound_port)
+    person_header_lower = config.person_header.lower()
+
+    def get_person(headers: dict[str, str]) -> tuple[str, dict[str, Any]] | None:
+        person_id = ""
+        person_name = ""
+        for k, v in headers.items():
+            kl = k.lower()
+            if kl == person_header_lower:
+                person_id = v.strip()
+            elif kl == "x-tapgrant-person-name":
+                person_name = v.strip()
+        if person_id:
+            return person_id, {"name": person_name or person_id}
+        if config.demo_person:
+            return config.demo_person, {"name": config.demo_person}
+        return None
+
+    def on_approved(session: DeviceSession) -> dict[str, Any]:
+        if config.approve_webhook:
+            extra = _call_approve_webhook(config.approve_webhook, session)
+            return {"approved": True, "scope": session.scope, **extra}
+        return {
+            "approved": True,
+            "access_token": f"tga_{secrets.token_urlsafe(32)}",
+            "token_type": "Bearer",
+            "scope": session.scope,
+            "resource": session.resource,
+        }
+
+    def render_page(session: DeviceSession, person_id: str | None, person_data: dict[str, Any], code_mode: str) -> str:
+        html = page.default_page(session, person_id, person_data, code_mode)
+        if connect_path != "/oauth/connect":
+            html = html.replace('action="/oauth/connect"', f'action="{connect_path}"', 1)
+        return html
+
+    tg = TapGrant(
+        store=store,
+        policy=policy,
+        verification_uri=verification_uri,
+        on_approved=on_approved,
+        get_person=get_person,
+        render_page=render_page,
+        cookie_secure=cookie_secure,
+    )
+    return tg, conn
+
+
+class TapGrantSidecarServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer holding TapGrant state and optional SQLite connection."""
+
+    allow_reuse_address = True
+
+    def __init__(self, config: SidecarConfig) -> None:
+        self.config = config
+        self._db_conn: sqlite3.Connection | None = None
+        self.tapgrant: TapGrant | None = None
+        self.prefix = config.resolved_prefix()
+        super().__init__((config.host, config.port), _SidecarHandler)
+        bound_port = int(self.server_address[1])
+        self.tapgrant, self._db_conn = build_tapgrant(config, bound_port=bound_port)
+
+    @property
+    def base_url(self) -> str:
+        return self.config.resolved_base_url(int(self.server_address[1]))
+
+    def server_close(self) -> None:
+        super().server_close()
+        if self._db_conn is not None:
+            self._db_conn.close()
+            self._db_conn = None
+
+
+class _SidecarHandler(BaseHTTPRequestHandler):
+    server: TapGrantSidecarServer
+
+    def log_message(self, format: str, *args: Any) -> None:
+        if not self.server.config.quiet:
+            super().log_message(format, *args)
+
+    def _send_response(self, resp: Response) -> None:
+        payload = resp.to_bytes()
+        self.send_response(resp.status)
+        self.send_header("Content-Type", f"{resp.content_type}; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        for k, v in resp.headers.items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(payload)
+
+    def _read_body(self) -> bytes | None:
+        raw_len = self.headers.get("Content-Length")
+        if not raw_len:
+            return b""
+        try:
+            length = int(raw_len)
+        except ValueError:
+            self._send_response(
+                Response(
+                    status=400,
+                    body={"error": "invalid_request", "error_description": "invalid Content-Length"},
+                    headers={"Cache-Control": SECURITY_HEADERS["Cache-Control"], "Pragma": SECURITY_HEADERS["Pragma"]},
+                )
+            )
+            return None
+        if length < 0 or length > MAX_BODY_BYTES:
+            self._send_response(
+                Response(
+                    status=413,
+                    body={"error": "invalid_request", "error_description": "request body too large"},
+                    headers={"Cache-Control": SECURITY_HEADERS["Cache-Control"], "Pragma": SECURITY_HEADERS["Pragma"]},
+                )
+            )
+            return None
+        return self.rfile.read(length) if length > 0 else b""
+
+    def _dispatch(self, method: str) -> None:
+        split = urlsplit(self.path)
+        req_path = split.path
+        health_path = ENDPOINTS["health"]["path"]
+
+        if req_path == health_path and method in ("GET", "HEAD"):
+            self._send_response(
+                Response(
+                    status=200,
+                    body={"ok": True, "version": PROTOCOL_VERSION},
+                    headers={
+                        "Cache-Control": SECURITY_HEADERS["Cache-Control"],
+                        "Pragma": SECURITY_HEADERS["Pragma"],
+                        "X-Content-Type-Options": SECURITY_HEADERS["X-Content-Type-Options"],
+                    },
+                )
+            )
+            return
+
+        prefix = self.server.prefix
+        route_map = {
+            f"{prefix}{ENDPOINTS['device']['path']}": "/oauth/device",
+            f"{prefix}{ENDPOINTS['connect']['path']}": "/oauth/connect",
+            f"{prefix}{ENDPOINTS['token']['path']}": "/oauth/token",
+        }
+        internal_path = route_map.get(req_path)
+        if internal_path is None:
+            self._send_response(
+                Response(
+                    status=404,
+                    body={"error": "not_found", "error_description": "endpoint not found"},
+                    headers={
+                        "Cache-Control": SECURITY_HEADERS["Cache-Control"],
+                        "X-Content-Type-Options": SECURITY_HEADERS["X-Content-Type-Options"],
+                    },
+                )
+            )
+            return
+
+        body = b""
+        if method == "POST":
+            maybe_body = self._read_body()
+            if maybe_body is None:
+                return
+            body = maybe_body
+
+        query = parse_qs(split.query, keep_blank_values=True)
+        headers = {k: v for k, v in self.headers.items()}
+        assert self.server.tapgrant is not None
+
+        try:
+            resp = self.server.tapgrant.serve(method, internal_path, query, headers, body)
+        except (urllib.error.URLError, ValueError, TypeError) as exc:
+            self._send_response(
+                Response(
+                    status=502,
+                    body={"error": "server_error", "error_description": f"approval webhook failed: {exc}"},
+                    headers={"Cache-Control": SECURITY_HEADERS["Cache-Control"]},
+                )
+            )
+            return
+        self._send_response(resp)
+
+    def do_GET(self) -> None:
+        self._dispatch("GET")
+
+    def do_HEAD(self) -> None:
+        self._dispatch("HEAD")
+
+    def do_POST(self) -> None:
+        self._dispatch("POST")
+
+
+def create_server(config: SidecarConfig) -> TapGrantSidecarServer:
+    """Create a configured ThreadingHTTPServer ready for serve_forever()."""
+    return TapGrantSidecarServer(config)
+
+
+def _config_from_args(args: argparse.Namespace) -> SidecarConfig:
+    env = os.environ
+    host = args.host if args.host is not None else env.get("TAPGRANT_HOST", "127.0.0.1")
+    port = args.port if args.port is not None else int(env.get("TAPGRANT_PORT", "8080"))
+    base_url = args.base_url if args.base_url is not None else env.get("TAPGRANT_BASE_URL")
+    prefix = args.prefix if args.prefix is not None else env.get("TAPGRANT_PREFIX", "")
+    db = args.db if args.db is not None else env.get("TAPGRANT_DB", "tapgrant.db")
+    policy = args.policy if args.policy is not None else env.get("TAPGRANT_POLICY", "compare_code")
+    approve_webhook = (
+        args.approve_webhook if args.approve_webhook is not None else env.get("TAPGRANT_APPROVE_WEBHOOK")
+    )
+    person_header = (
+        args.person_header if args.person_header is not None else env.get("TAPGRANT_PERSON_HEADER", "X-Tapgrant-Person")
+    )
+    demo_person = args.demo_person if args.demo_person is not None else env.get("TAPGRANT_DEMO_PERSON")
+
+    cookie_secure: bool | None = args.cookie_secure
+    if cookie_secure is None and "TAPGRANT_COOKIE_SECURE" in env and env["TAPGRANT_COOKIE_SECURE"].strip():
+        cookie_secure = _parse_bool(env["TAPGRANT_COOKIE_SECURE"])
+
+    return SidecarConfig(
+        host=host,
+        port=port,
+        base_url=base_url or None,
+        prefix=prefix,
+        db=db,
+        policy=policy,
+        cookie_secure=cookie_secure,
+        approve_webhook=approve_webhook or None,
+        person_header=person_header,
+        demo_person=demo_person or None,
+        quiet=args.quiet,
+    )
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="tapgrant", description="tapgrant CLI and standalone HTTP sidecar.")
+    parser.add_argument("--version", action="version", version=f"tapgrant {PROTOCOL_VERSION}")
+    sub = parser.add_subparsers(dest="command")
+
+    serve_p = sub.add_parser("serve", help="Run the standalone tapgrant HTTP sidecar.")
+    serve_p.add_argument("--host", default=None, help="Bind host (env: TAPGRANT_HOST, default: 127.0.0.1)")
+    serve_p.add_argument("--port", type=int, default=None, help="Bind port (env: TAPGRANT_PORT, default: 8080)")
+    serve_p.add_argument("--base-url", default=None, help="Public base URL (env: TAPGRANT_BASE_URL)")
+    serve_p.add_argument("--prefix", default=None, help="Optional route prefix, e.g. /oauth (env: TAPGRANT_PREFIX)")
+    serve_p.add_argument("--db", default=None, help='SQLite DB path or ":memory:" (env: TAPGRANT_DB)')
+    serve_p.add_argument(
+        "--policy",
+        choices=sorted(POLICIES),
+        default=None,
+        help="Named policy preset (env: TAPGRANT_POLICY, default: compare_code)",
+    )
+    serve_p.add_argument(
+        "--cookie-secure",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Set Secure attribute on seat cookie (env: TAPGRANT_COOKIE_SECURE)",
+    )
+    serve_p.add_argument(
+        "--approve-webhook",
+        default=None,
+        help="Optional webhook URL invoked on approval to mint tokens (env: TAPGRANT_APPROVE_WEBHOOK)",
+    )
+    serve_p.add_argument(
+        "--person-header",
+        default=None,
+        help="Header carrying logged-in person ID (env: TAPGRANT_PERSON_HEADER, default: X-Tapgrant-Person)",
+    )
+    serve_p.add_argument(
+        "--demo-person",
+        default=None,
+        help="Fallback person ID when no identity header is sent (env: TAPGRANT_DEMO_PERSON)",
+    )
+    serve_p.add_argument("--quiet", action="store_true", help="Suppress per-request access logs")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if args.command != "serve":
+        parser.print_help()
+        return 0
+
+    try:
+        config = _config_from_args(args)
+        server = create_server(config)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    def _shutdown(_signum: int, _frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, _shutdown)
+    prefix = config.resolved_prefix()
+    print(
+        f"tapgrant sidecar v{PROTOCOL_VERSION} listening on {server.base_url} "
+        f"(policy={config.policy}, db={config.db}, prefix={prefix or '/'})",
+        flush=True,
+    )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
