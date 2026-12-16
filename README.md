@@ -152,6 +152,35 @@ pip install tapgrant[fastapi]
 
 ## Quickstart
 
+### Try it on your phone in 10 seconds (`tapgrant demo`)
+
+Spin up a local demo agent with a live zero-dependency terminal QR code — no accounts or API keys needed:
+
+```bash
+# Local browser demo
+tapgrant demo
+
+# Or bind to your LAN IP so you can scan the QR code with your real phone on Wi-Fi
+tapgrant demo --lan --action "Send €250 to Acme Corp"
+```
+
+### 1-Command MCP Approval Proxy (`tapgrant proxy`)
+
+Put 1-tap human approval in front of **any** HTTP MCP server without changing a line of upstream code:
+
+```bash
+tapgrant proxy \
+  --upstream http://127.0.0.1:9000/mcp \
+  --step-up "delete_*,send_*,pay_*" \
+  --demo-person sam
+```
+
+- Safe read-only tools (`R`) and MCP handshake methods (`initialize`, `tools/list`, …) pass straight through to `--upstream`.
+- High-stakes tools matching `--step-up` (`I`) pause, print a live terminal QR + approval link (and optionally fire `--notify-webhook` for Slack/Telegram), and wait for 1-tap human approval.
+- **Fail-closed:** denying (`-32001`) or timing out (`-32002`) never touches `--upstream`.
+
+> **Need hosted push approvals and compliance logs?** Check out [**tapgrant-cloud**](https://github.com/XORwell/tapgrant-cloud) for a hosted MCP Approval Proxy, Slack/Telegram push channels, and tamper-evident hash-chained audit logs.
+
 ### Python (FastAPI or stdlib)
 
 ```python

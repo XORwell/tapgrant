@@ -17,6 +17,7 @@ from ._spec import (
     DEFAULT_MAX_CODE_ATTEMPTS,
     DEFAULT_QUERY_PARAM,
     ERROR_STATUS_CODES,
+    GRANT_PURPOSES,
     SECURITY_HEADERS,
 )
 from .models import (
@@ -24,7 +25,9 @@ from .models import (
     Denied,
     DeviceSession,
     DeviceState,
+    Effect,
     Expired,
+    GrantPurpose,
     InvalidGrant,
     Policy,
     SlowDown,
@@ -140,12 +143,38 @@ class TapGrant:
             headers=dict(_JSON_HEADERS),
         )
 
-    def _form(self, body: bytes | str | dict[str, list[str]]) -> dict[str, list[str]]:
+    def _content_type(self, headers: dict[str, str]) -> str:
+        for k, v in headers.items():
+            if k.lower() == "content-type":
+                return v.lower()
+        return ""
+
+    def _parse_body(
+        self,
+        body: bytes | str | dict[str, list[str]],
+        headers: dict[str, str] | None = None,
+    ) -> tuple[dict[str, list[str]], dict[str, Any] | None]:
         if isinstance(body, dict):
-            return body
-        if isinstance(body, bytes):
-            body = body.decode("utf-8")
-        return parse_qs(body, keep_blank_values=True)
+            return body, None
+        text = body.decode("utf-8") if isinstance(body, bytes) else body
+        if headers and "application/json" in self._content_type(headers):
+            if not text.strip():
+                return {}, {}
+            parsed = json.loads(text)
+            if not isinstance(parsed, dict):
+                raise ValueError("JSON body must be an object")
+            form: dict[str, list[str]] = {}
+            for k, v in parsed.items():
+                if isinstance(v, str):
+                    form[k] = [v]
+                elif isinstance(v, (int, float)) and not isinstance(v, bool):
+                    form[k] = [str(v)]
+            return form, parsed
+        return parse_qs(text, keep_blank_values=True), None
+
+    def _form(self, body: bytes | str | dict[str, list[str]]) -> dict[str, list[str]]:
+        form, _ = self._parse_body(body)
+        return form
 
     def _one(self, form: dict[str, list[str]], key: str) -> str:
         values = form.get(key, [])
@@ -210,16 +239,16 @@ class TapGrant:
 
         if path == "/oauth/device" and method == "POST":
             try:
-                form = self._form(body or {})
-            except UnicodeDecodeError:
-                return self._json_error("invalid_request", "invalid utf-8 body", 400)
-            return self._device(form)
+                form, raw_json = self._parse_body(body or {}, headers)
+            except (UnicodeDecodeError, ValueError):
+                return self._json_error("invalid_request", "malformed request body", 400)
+            return self._device(form, raw_json=raw_json)
 
         if path == "/oauth/token" and method == "POST":
             try:
-                form = self._form(body or {})
-            except UnicodeDecodeError:
-                return self._json_error("invalid_request", "invalid utf-8 body", 400)
+                form, _ = self._parse_body(body or {}, headers)
+            except (UnicodeDecodeError, ValueError):
+                return self._json_error("invalid_request", "malformed request body", 400)
             return self._token(form)
 
         if path == "/oauth/connect":
@@ -234,7 +263,12 @@ class TapGrant:
 
         return Response(status=404, body="not found", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
 
-    def _device(self, form: dict[str, list[str]]) -> Response:
+    def _device(
+        self,
+        form: dict[str, list[str]],
+        *,
+        raw_json: dict[str, Any] | None = None,
+    ) -> Response:
         client_id = self._one(form, "client_id")
         scope = self._one(form, "scope") or "read"
         resource = self._one(form, "resource")
@@ -249,6 +283,28 @@ class TapGrant:
         if len(resource) > MAX_RESOURCE_LEN or not resource.isprintable():
             return self._json_error("invalid_target", "invalid resource", 400)
 
+        raw_purpose = self._one(form, "purpose")
+        purpose: GrantPurpose = raw_purpose if raw_purpose in GRANT_PURPOSES else "connect"  # type: ignore[assignment]
+        summary = self._one(form, "summary") or None
+
+        effects: list[Effect] | None = None
+        if raw_json is not None and "effects" in raw_json:
+            raw_effects = raw_json["effects"]
+            if isinstance(raw_effects, list):
+                effects = [Effect.from_dict(item) for item in raw_effects if isinstance(item, dict)]
+            elif raw_effects is not None:
+                return self._json_error("invalid_request", "effects must be a list", 400)
+        elif "effects" in form:
+            raw_effects_str = self._one(form, "effects")
+            if raw_effects_str:
+                try:
+                    parsed_effects = json.loads(raw_effects_str)
+                except ValueError:
+                    return self._json_error("invalid_request", "effects must be valid JSON", 400)
+                if not isinstance(parsed_effects, list):
+                    return self._json_error("invalid_request", "effects must be a JSON list", 400)
+                effects = [Effect.from_dict(item) for item in parsed_effects if isinstance(item, dict)]
+
         self._maybe_expire()
         try:
             _, _, response = core.start(
@@ -258,6 +314,9 @@ class TapGrant:
                 scope=scope,
                 resource=resource,
                 verification_uri=self.verification_uri,
+                effects=effects,
+                purpose=purpose,
+                summary=summary,
             )
         except StoreFullError:
             return self._json_error("slow_down", "too many active device sessions", 429)
@@ -485,6 +544,13 @@ class TapGrant:
                 media_type=resp.content_type,
             )
 
+        async def _read_parsed(request: Request) -> tuple[dict[str, list[str]], dict[str, Any] | None] | None:
+            raw = await request.body()
+            try:
+                return self._parse_body(raw, dict(request.headers))
+            except (UnicodeDecodeError, ValueError):
+                return None
+
         async def _read_form(request: Request) -> dict[str, list[str]] | None:
             raw = await request.body()
             try:
@@ -493,10 +559,11 @@ class TapGrant:
                 return None
 
         async def device_endpoint(request):
-            form = await _read_form(request)
-            if form is None:
-                return _to_fastapi(self._json_error("invalid_request", "invalid utf-8 body", 400))
-            return _to_fastapi(self._device(form))
+            parsed = await _read_parsed(request)
+            if parsed is None:
+                return _to_fastapi(self._json_error("invalid_request", "malformed request body", 400))
+            form, raw_json = parsed
+            return _to_fastapi(self._device(form, raw_json=raw_json))
 
         async def connect_get(request):
             query: dict[str, list[str]] = {}
@@ -511,9 +578,10 @@ class TapGrant:
             return _to_fastapi(self._connect_post(form, dict(request.headers)))
 
         async def token_endpoint(request):
-            form = await _read_form(request)
-            if form is None:
-                return _to_fastapi(self._json_error("invalid_request", "invalid utf-8 body", 400))
+            parsed = await _read_parsed(request)
+            if parsed is None:
+                return _to_fastapi(self._json_error("invalid_request", "malformed request body", 400))
+            form, _ = parsed
             return _to_fastapi(self._token(form))
 
         for endpoint in (device_endpoint, connect_get, connect_post, token_endpoint):

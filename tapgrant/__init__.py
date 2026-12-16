@@ -1,6 +1,6 @@
 """tapgrant - OAuth 2.0 Device Authorization Grant with bound links."""
 
-from . import guide
+from . import guide, proxy, qr
 from .core import approve, deny, get_seated, make_user_code, open_link, poll, start
 from .http import TapGrant
 from .models import (
@@ -44,5 +44,7 @@ __all__ = [
     "make_user_code",
     "open_link",
     "poll",
+    "proxy",
+    "qr",
     "start",
 ]
