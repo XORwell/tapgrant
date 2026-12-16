@@ -147,6 +147,9 @@ Policy.compare_code()
 
 # Classic RFC 8628: human types the code. No link secret.
 Policy.type_in_code()
+
+# Short-lived link for one irreversible (I-rank) action.
+Policy.step_up()
 ```
 
 You can also build a custom policy:
@@ -161,6 +164,50 @@ Policy(
     slower_interval_step=5,
 )
 ```
+
+## Effects and step-up (AGAC Grant plane)
+
+`tapgrant` models the human approval front door of an agentic grant — not plan mediation, delegation, or provenance. Pass structured **effects** so the page shows consequences instead of only an opaque `scope` string. Each effect has a reversibility rank:
+
+| Rank | Meaning | Typical use |
+|---|---|---|
+| `R` | Readable / trivially reversible | Read openings, list tools |
+| `C` | Changeable / compensable | Draft text, change keywords |
+| `I` | Irreversible | Mark sent, disclose, pay |
+
+```python
+from tapgrant import Effect, Policy, core
+
+effects = [
+    Effect(id="read", title="Read openings near you", rev="R"),
+    Effect(id="sent", title="Note an approved application as sent", rev="I"),
+]
+device_code, link, response = core.start(
+    store,
+    Policy.compare_code(),
+    client_id="cli_1",
+    scope="read sent",
+    resource="https://example.com/mcp",
+    verification_uri="https://example.com/oauth/connect",
+    effects=effects,
+    purpose="connect",
+)
+
+# Later: one irreversible action needs a fresh yes, not the standing token alone.
+_, _, step = core.start(
+    store,
+    Policy.step_up(),
+    client_id="cli_1",
+    scope="sent",
+    resource="https://example.com/mcp",
+    verification_uri="https://example.com/oauth/connect",
+    effects=[effects[1]],
+    purpose="step_up",
+    summary="Mark the draft to Acme as sent?",
+)
+```
+
+`purpose=connect` is standing access. `purpose=step_up` is a short-lived single-action approval (`Policy.step_up()` defaults to 5 minutes, no user code). Your app still issues whatever payload `on_approved` returns — classic OAuth tokens, a one-shot ticket, or both.
 
 ## Endpoints
 

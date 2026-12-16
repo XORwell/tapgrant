@@ -2,16 +2,55 @@
 
 from __future__ import annotations
 
-import secrets
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
+
+RevRank = Literal["R", "C", "I"]
+GrantPurpose = Literal["connect", "step_up"]
+
+REV_LABELS = {
+    "R": "Readable — can be undone by looking away",
+    "C": "Changeable — can be reversed or compensated",
+    "I": "Irreversible — cannot be unread, unsent, or unspent",
+}
 
 
 class DeviceState(str, Enum):
     WAITING = "waiting"
     DENIED = "denied"
     APPROVED = "approved"
+
+
+@dataclass
+class Effect:
+    """A human-readable consequence of a grant (AGAC Grant-plane currency).
+
+    `rev` follows AGAC reversibility ranks:
+    - R: reads / trivially reversible
+    - C: writes with a compensating inverse
+    - I: disclosures, sends, payments — irreversible; prefer a fresh step-up grant
+    """
+
+    id: str
+    title: str
+    description: str = ""
+    rev: RevRank = "R"
+
+    def to_dict(self) -> dict[str, str]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Effect:
+        rev = data.get("rev", "R")
+        if rev not in ("R", "C", "I"):
+            rev = "R"
+        return cls(
+            id=str(data.get("id", "")),
+            title=str(data.get("title", "")),
+            description=str(data.get("description", "")),
+            rev=rev,  # type: ignore[arg-type]
+        )
 
 
 @dataclass
@@ -28,27 +67,44 @@ class Policy:
     link_secret_prefix: str = "tgv_"
     seat_prefix: str = "tgs_"
 
+    def __post_init__(self) -> None:
+        if self.link_mode not in ("single_use", "multi_use", "none"):
+            raise ValueError(f"invalid link_mode: {self.link_mode!r}")
+        if self.code_mode not in ("none", "compare_only", "type_in"):
+            raise ValueError(f"invalid code_mode: {self.code_mode!r}")
+        if self.expires_in <= 0:
+            raise ValueError("expires_in must be positive")
+        if self.interval < 0:
+            raise ValueError("interval must be non-negative")
+        if self.slower_interval_step < 0:
+            raise ValueError("slower_interval_step must be non-negative")
+
     @classmethod
-    def link_only(cls) -> "Policy":
+    def link_only(cls) -> Policy:
         """TapGrant default: one-time magic link, no user code."""
         return cls(link_mode="single_use", code_mode="none", bind_browser=True)
 
     @classmethod
-    def compare_code(cls) -> "Policy":
+    def compare_code(cls) -> Policy:
         """Show the user code on both device and browser for visual comparison."""
         return cls(link_mode="single_use", code_mode="compare_only", bind_browser=True)
 
     @classmethod
-    def type_in_code(cls) -> "Policy":
+    def type_in_code(cls) -> Policy:
         """Classic RFC 8628: the user types the code into the browser."""
         return cls(link_mode="none", code_mode="type_in", bind_browser=False)
 
     @classmethod
-    def single_use_link(cls) -> "Policy":
+    def step_up(cls) -> Policy:
+        """Short-lived single-use link for one irreversible (I-rank) action."""
+        return cls(link_mode="single_use", code_mode="none", bind_browser=True, expires_in=300)
+
+    @classmethod
+    def single_use_link(cls) -> Policy:
         return cls.compare_code()
 
     @classmethod
-    def standard_rfc8628(cls) -> "Policy":
+    def standard_rfc8628(cls) -> Policy:
         return cls.type_in_code()
 
 
@@ -69,15 +125,31 @@ class DeviceSession:
     slower_interval_step: int = 5
     polled_at: int | None = None
     answered_at: int | None = None
-    approved_payload: dict[str, Any] | None = None
+    approved_payload: dict[str, Any] | None = field(default=None, repr=False)
     meta: dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def purpose(self) -> GrantPurpose:
+        value = self.meta.get("purpose", "connect")
+        return "step_up" if value == "step_up" else "connect"
+
+    @property
+    def summary(self) -> str | None:
+        said = self.meta.get("summary")
+        return str(said) if said else None
+
+    @property
+    def effects(self) -> list[Effect]:
+        raw = self.meta.get("effects") or []
+        if not isinstance(raw, list):
+            return []
+        return [Effect.from_dict(item) for item in raw if isinstance(item, dict)]
 
 
 @dataclass
 class Approved:
     session: DeviceSession
-    payload: dict[str, Any] | None = None
+    payload: dict[str, Any] | None = field(default=None, repr=False)
 
 
 @dataclass

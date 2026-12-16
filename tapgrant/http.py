@@ -2,14 +2,50 @@
 
 from __future__ import annotations
 
+import hmac
 import json
+import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from . import core, page
-from .models import Approved, Denied, DeviceSession, DeviceState, Expired, InvalidGrant, Pending, Policy, SlowDown
-from .store import DeviceStore
+from .models import (
+    Approved,
+    Denied,
+    DeviceSession,
+    DeviceState,
+    Expired,
+    InvalidGrant,
+    Policy,
+    SlowDown,
+)
+from .store import DeviceStore, StoreFullError
+
+MAX_CLIENT_ID_LEN = 256
+MAX_SCOPE_LEN = 1024
+MAX_RESOURCE_LEN = 2048
+MAX_USER_CODE_ATTEMPTS = 5
+CODE_FAILURE_WINDOW_S = 300
+MAX_TRACKED_CODE_FAILURES = 10_000
+EXPIRE_SWEEP_INTERVAL_S = 60
+
+_JSON_HEADERS = {
+    "Cache-Control": "no-store",
+    "Pragma": "no-cache",
+}
+_HTML_HEADERS = {
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
+}
+_PLAIN_HEADERS = {
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+}
 
 
 @dataclass
@@ -44,7 +80,8 @@ class TapGrant:
         get_person: PersonFn,
         render_page: PageFn | None = None,
         cookie_name: str = "tapgrant_seat",
-        cookie_max_age: int = 600,
+        cookie_max_age: int | None = None,
+        max_code_attempts: int = MAX_USER_CODE_ATTEMPTS,
     ) -> None:
         self.store = store
         self.policy = policy
@@ -54,7 +91,12 @@ class TapGrant:
         self.render_page = render_page or page.default_page
         self.code_mode = self.policy.code_mode
         self.cookie_name = cookie_name
-        self.cookie_max_age = cookie_max_age
+        self.cookie_max_age = policy.expires_in if cookie_max_age is None else cookie_max_age
+        self.max_code_attempts = max(1, max_code_attempts)
+        self._state_lock = threading.Lock()
+        self._in_flight: set[str] = set()
+        self._code_failures: dict[str, list[float]] = {}
+        self._last_expire: float = 0.0
 
     def _cookie(self, value: str = "", max_age: int | None = None) -> str:
         if not value:
@@ -63,15 +105,27 @@ class TapGrant:
         return f"{self.cookie_name}={value}; Path=/; Max-Age={age}; HttpOnly; Secure; SameSite=Lax"
 
     def _held_seat(self, headers: dict[str, str]) -> str:
-        raw = headers.get("Cookie", "")
-        for part in raw.split(";"):
-            name, _, value = part.strip().partition("=")
-            if name == self.cookie_name and len(value) < 100:
-                return value
-        return ""
+        raw = ""
+        for k, v in headers.items():
+            if k.lower() == "cookie":
+                raw = v
+                break
+        if not raw:
+            return ""
+        found = [
+            value
+            for part in raw.split(";")
+            for name, _, value in [part.strip().partition("=")]
+            if name == self.cookie_name
+        ]
+        return found[0] if len(found) == 1 and len(found[0]) <= 128 else ""
 
     def _json_error(self, error: str, description: str, status: int = 400) -> Response:
-        return Response(status=status, body={"error": error, "error_description": description}, headers={})
+        return Response(
+            status=status,
+            body={"error": error, "error_description": description},
+            headers=dict(_JSON_HEADERS),
+        )
 
     def _form(self, body: bytes | str | dict[str, list[str]]) -> dict[str, list[str]]:
         if isinstance(body, dict):
@@ -84,6 +138,53 @@ class TapGrant:
         values = form.get(key, [])
         return values[0] if len(values) == 1 else ""
 
+    def _maybe_expire(self) -> None:
+        now_mono = time.monotonic()
+        with self._state_lock:
+            if now_mono - self._last_expire < EXPIRE_SWEEP_INTERVAL_S:
+                return
+            self._last_expire = now_mono
+        self.store.expire_old(core._now())
+
+    def _is_person_code_locked(self, person_id: str) -> bool:
+        cutoff = time.monotonic() - CODE_FAILURE_WINDOW_S
+        with self._state_lock:
+            recent = [t for t in self._code_failures.get(person_id, []) if t > cutoff]
+            if recent:
+                self._code_failures[person_id] = recent
+            else:
+                self._code_failures.pop(person_id, None)
+            return len(recent) >= self.max_code_attempts
+
+    def _record_person_code_failure(self, person_id: str) -> bool:
+        now_mono = time.monotonic()
+        cutoff = now_mono - CODE_FAILURE_WINDOW_S
+        with self._state_lock:
+            if len(self._code_failures) >= MAX_TRACKED_CODE_FAILURES and person_id not in self._code_failures:
+                stale = [k for k, ts in self._code_failures.items() if not any(t > cutoff for t in ts)]
+                for k in stale:
+                    del self._code_failures[k]
+                if len(self._code_failures) >= MAX_TRACKED_CODE_FAILURES:
+                    self._code_failures.pop(next(iter(self._code_failures)), None)
+            recent = [t for t in self._code_failures.get(person_id, []) if t > cutoff]
+            recent.append(now_mono)
+            self._code_failures[person_id] = recent
+            return len(recent) >= self.max_code_attempts
+
+    def _record_session_code_failure(self, session: DeviceSession) -> bool:
+        """Increment failed user_code attempts on a seated session; returns True if locked out."""
+        with core._store_tx(self.store):
+            current = self.store.get_by_device_hash(session.device_hash)
+            if current is None or current.state != DeviceState.WAITING:
+                return True
+            attempts = int(current.meta.get("code_attempts", 0)) + 1
+            if attempts >= self.max_code_attempts:
+                core.deny(self.store, current)
+                return True
+            current.meta["code_attempts"] = attempts
+            self.store.update(current)
+            return False
+
     def serve(
         self,
         method: str,
@@ -95,18 +196,30 @@ class TapGrant:
         path = urlsplit(path).path
 
         if path == "/oauth/device" and method == "POST":
-            return self._device(self._form(body or {}))
+            try:
+                form = self._form(body or {})
+            except UnicodeDecodeError:
+                return self._json_error("invalid_request", "invalid utf-8 body", 400)
+            return self._device(form)
 
         if path == "/oauth/token" and method == "POST":
-            return self._token(self._form(body or {}))
+            try:
+                form = self._form(body or {})
+            except UnicodeDecodeError:
+                return self._json_error("invalid_request", "invalid utf-8 body", 400)
+            return self._token(form)
 
         if path == "/oauth/connect":
             if method == "GET":
                 return self._connect_get(query, headers)
             if method == "POST":
-                return self._connect_post(self._form(body or {}), headers)
+                try:
+                    form = self._form(body or {})
+                except UnicodeDecodeError:
+                    return Response(status=400, body="invalid utf-8 body", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
+                return self._connect_post(form, headers)
 
-        return Response(status=404, body="not found", headers={}, content_type="text/plain")
+        return Response(status=404, body="not found", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
 
     def _device(self, form: dict[str, list[str]]) -> Response:
         client_id = self._one(form, "client_id")
@@ -116,25 +229,38 @@ class TapGrant:
             return self._json_error("invalid_request", "client_id is required", 400)
         if not resource:
             return self._json_error("invalid_request", "resource is required", 400)
+        if len(client_id) > MAX_CLIENT_ID_LEN or not client_id.isprintable():
+            return self._json_error("invalid_request", "invalid client_id", 400)
+        if len(scope) > MAX_SCOPE_LEN or not scope.isprintable():
+            return self._json_error("invalid_scope", "invalid scope", 400)
+        if len(resource) > MAX_RESOURCE_LEN or not resource.isprintable():
+            return self._json_error("invalid_target", "invalid resource", 400)
 
-        _, _, response = core.start(
-            self.store,
-            self.policy,
-            client_id=client_id,
-            scope=scope,
-            resource=resource,
-            verification_uri=self.verification_uri,
-        )
+        self._maybe_expire()
+        try:
+            _, _, response = core.start(
+                self.store,
+                self.policy,
+                client_id=client_id,
+                scope=scope,
+                resource=resource,
+                verification_uri=self.verification_uri,
+            )
+        except StoreFullError:
+            return self._json_error("slow_down", "too many active device sessions", 429)
+
         if self.code_mode == "none":
             response.pop("user_code", None)
-        return Response(status=200, body=response, headers={"Cache-Control": "no-store"})
+        return Response(status=200, body=response, headers=dict(_JSON_HEADERS))
 
     def _connect_get(self, query: dict[str, list[str]], headers: dict[str, str]) -> Response:
-        link_secrets = query.get("c", [])
-        if len(link_secrets) == 1:
+        if "c" in query:
+            link_secrets = query.get("c", [])
+            if len(link_secrets) != 1:
+                return Response(status=410, body="gone", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
             seat = core.open_link(self.store, self.policy, link_secrets[0])
             if seat is None:
-                return Response(status=410, body="gone", headers={}, content_type="text/plain")
+                return Response(status=410, body="gone", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
             return Response(
                 status=303,
                 body="",
@@ -142,6 +268,7 @@ class TapGrant:
                     "Location": self.verification_uri,
                     "Set-Cookie": self._cookie(seat),
                     "Referrer-Policy": "no-referrer",
+                    "Cache-Control": "no-store",
                 },
                 content_type="text/plain",
             )
@@ -150,16 +277,22 @@ class TapGrant:
         session = core.get_seated(self.store, seat) if seat else None
         if session is None:
             if self.policy.code_mode == "type_in" and self.policy.link_mode == "none":
-                # Type-in mode without a link: show the form directly.
-                html = page.default_page(
-                    DeviceSession(device_hash="", link_hash=None, user_code="", client_id="", scope="", resource=""),
-                    None, {}, code_mode="type_in"
-                )
-                return Response(status=200, body=html, headers={}, content_type="text/html")
+                person = self.get_person(headers)
+                if person is None:
+                    return Response(
+                        status=403,
+                        body=page.needs_login_page(self.verification_uri),
+                        headers=dict(_HTML_HEADERS),
+                        content_type="text/html",
+                    )
+                person_id, person_data = person
+                placeholder = DeviceSession(device_hash="", link_hash=None, user_code="", client_id="", scope="", resource="")
+                html = self.render_page(placeholder, person_id, person_data, "type_in")
+                return Response(status=200, body=html, headers=dict(_HTML_HEADERS), content_type="text/html")
             return Response(
                 status=200,
                 body=page.open_link_page(self.verification_uri),
-                headers={},
+                headers=dict(_HTML_HEADERS),
                 content_type="text/html",
             )
 
@@ -168,7 +301,7 @@ class TapGrant:
             return Response(
                 status=403,
                 body=page.needs_login_page(self.verification_uri),
-                headers={},
+                headers=dict(_HTML_HEADERS),
                 content_type="text/html",
             )
 
@@ -177,49 +310,126 @@ class TapGrant:
         return Response(
             status=200,
             body=html,
-            headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline';"},
+            headers=dict(_HTML_HEADERS),
             content_type="text/html",
         )
 
     def _connect_post(self, form: dict[str, list[str]], headers: dict[str, str]) -> Response:
-        seat = self._held_seat(headers)
-        session = core.get_seated(self.store, seat) if seat else None
-        if session is None:
-            return Response(status=409, body="session expired", headers={}, content_type="text/plain")
+        type_in_unlinked = self.policy.code_mode == "type_in" and self.policy.link_mode == "none"
 
-        person = self.get_person(headers)
-        if person is None:
-            return Response(status=403, body="login required", headers={}, content_type="text/plain")
+        if type_in_unlinked:
+            person = self.get_person(headers)
+            if person is None:
+                return Response(status=403, body="login required", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
+            person_id, _person_data = person
+            choice = self._one(form, "choice")
+            if choice not in ("yes", "no"):
+                return Response(status=400, body="choice must be yes or no", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
+            if self._is_person_code_locked(person_id):
+                return Response(
+                    status=429,
+                    body="too many failed user code attempts",
+                    headers=dict(_PLAIN_HEADERS),
+                    content_type="text/plain",
+                )
+            entered = core.normalize_user_code(self._one(form, "user_code"))
+            lookup = getattr(self.store, "get_by_user_code", None)
+            session = lookup(entered) if (entered and callable(lookup)) else None
+            now_ts = core._now()
+            if (
+                session is None
+                or session.state != DeviceState.WAITING
+                or session.until <= now_ts
+                or not hmac.compare_digest(entered, core.normalize_user_code(session.user_code))
+            ):
+                locked = self._record_person_code_failure(person_id)
+                if locked:
+                    return Response(
+                        status=429,
+                        body="too many failed user code attempts",
+                        headers=dict(_PLAIN_HEADERS),
+                        content_type="text/plain",
+                    )
+                return Response(status=400, body="user code does not match", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
+        else:
+            seat = self._held_seat(headers)
+            session = core.get_seated(self.store, seat) if seat else None
+            if session is None:
+                return Response(status=409, body="session expired", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
 
-        if self.code_mode == "type_in":
-            entered = self._one(form, "user_code").upper().replace(" ", "")
-            expected = session.user_code.upper().replace("-", "")
-            if entered != expected:
-                return Response(status=400, body="user code does not match", headers={}, content_type="text/plain")
+            person = self.get_person(headers)
+            if person is None:
+                return Response(status=403, body="login required", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
+            person_id, _person_data = person
 
-        choice = self._one(form, "choice")
-        if choice not in ("yes", "no"):
-            return Response(status=400, body="choice must be yes or no", headers={}, content_type="text/plain")
+            choice = self._one(form, "choice")
+            if choice not in ("yes", "no"):
+                return Response(status=400, body="choice must be yes or no", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
 
-        if choice == "no":
-            core.deny(self.store, session)
+            if self.code_mode == "type_in":
+                entered = core.normalize_user_code(self._one(form, "user_code"))
+                expected = core.normalize_user_code(session.user_code)
+                if not entered or not hmac.compare_digest(entered, expected):
+                    locked = self._record_session_code_failure(session)
+                    if locked:
+                        return Response(
+                            status=429,
+                            body="too many failed user code attempts",
+                            headers={**_PLAIN_HEADERS, "Set-Cookie": self._cookie("")},
+                            content_type="text/plain",
+                        )
+                    return Response(status=400, body="user code does not match", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
+
+        device_hash = session.device_hash
+        with self._state_lock:
+            if device_hash in self._in_flight:
+                return Response(status=409, body="session expired", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
+            self._in_flight.add(device_hash)
+
+        try:
+            if choice == "no":
+                if not core.deny(self.store, session):
+                    return Response(
+                        status=409,
+                        body="session expired",
+                        headers={**_PLAIN_HEADERS, "Set-Cookie": self._cookie("")},
+                        content_type="text/plain",
+                    )
+                return Response(
+                    status=200,
+                    body=page.denied_page(),
+                    headers={**_HTML_HEADERS, "Set-Cookie": self._cookie("")},
+                    content_type="text/html",
+                )
+
+            # Re-check session is still waiting before invoking on_approved side effects.
+            current = self.store.get_by_device_hash(device_hash)
+            if current is None or current.state != DeviceState.WAITING or current.until <= core._now():
+                return Response(
+                    status=409,
+                    body="session expired",
+                    headers={**_PLAIN_HEADERS, "Set-Cookie": self._cookie("")},
+                    content_type="text/plain",
+                )
+
+            payload = self.on_approved(current)
+            if not core.approve(self.store, current, payload={"person_id": person_id, **(payload or {})}):
+                return Response(
+                    status=409,
+                    body="session expired",
+                    headers={**_PLAIN_HEADERS, "Set-Cookie": self._cookie("")},
+                    content_type="text/plain",
+                )
+            html = page.approved_page(current)
             return Response(
                 status=200,
-                body=page.denied_page(),
-                headers={"Set-Cookie": self._cookie("")},
+                body=html,
+                headers={**_HTML_HEADERS, "Set-Cookie": self._cookie("")},
                 content_type="text/html",
             )
-
-        person_id, person_data = person
-        payload = self.on_approved(session)
-        core.approve(self.store, session, payload={"person_id": person_id, **(payload or {})})
-        html = page.approved_page(session)
-        return Response(
-            status=200,
-            body=html,
-            headers={"Set-Cookie": self._cookie("")},
-            content_type="text/html",
-        )
+        finally:
+            with self._state_lock:
+                self._in_flight.discard(device_hash)
 
     def _token(self, form: dict[str, list[str]]) -> Response:
         device_code = self._one(form, "device_code")
@@ -229,7 +439,11 @@ class TapGrant:
 
         result = core.poll(self.store, device_code, client_id)
         if isinstance(result, Approved):
-            return Response(status=200, body={"status": "approved", **(result.payload or {})}, headers={"Cache-Control": "no-store"})
+            return Response(
+                status=200,
+                body={"status": "approved", **(result.payload or {})},
+                headers=dict(_JSON_HEADERS),
+            )
         if isinstance(result, Denied):
             return self._json_error("access_denied", "the person said no", 400)
         if isinstance(result, Expired):
@@ -243,27 +457,14 @@ class TapGrant:
     @property
     def router(self):
         try:
-            from fastapi import APIRouter, Form, Request, Response as FastAPIResponse
+            from fastapi import APIRouter, Request
+            from fastapi import Response as FastAPIResponse
         except ImportError as e:  # pragma: no cover
             raise ImportError("fastapi is required for TapGrant.router; install tapgrant[fastapi]") from e
 
         r = APIRouter()
 
-        @r.post("/device")
-        async def device_endpoint(
-            client_id: str = Form(...),
-            scope: str = Form("read"),
-            resource: str = Form(...),
-        ):
-            _, _, response = core.start(
-                self.store, self.policy, client_id, scope, resource, self.verification_uri
-            )
-            return response
-
-        @r.get("/connect")
-        async def connect_get(request: Request, c: str | None = None):
-            query = {"c": [c]} if c else {}
-            resp = self._connect_get(query, dict(request.headers))
+        def _to_fastapi(resp: Response) -> FastAPIResponse:
             return FastAPIResponse(
                 content=resp.to_bytes(),
                 status_code=resp.status,
@@ -271,39 +472,43 @@ class TapGrant:
                 media_type=resp.content_type,
             )
 
-        @r.post("/connect")
-        async def connect_post(request: Request):
-            form_data = await request.form()
-            body = {k: [str(v)] for k, v in form_data.multi_items()}
-            resp = self._connect_post(body, dict(request.headers))
-            return FastAPIResponse(
-                content=resp.to_bytes(),
-                status_code=resp.status,
-                headers=resp.headers,
-                media_type=resp.content_type,
-            )
+        async def _read_form(request: Request) -> dict[str, list[str]] | None:
+            raw = await request.body()
+            try:
+                return self._form(raw)
+            except UnicodeDecodeError:
+                return None
 
-        @r.post("/token")
-        async def token_endpoint(
-            device_code: str = Form(...),
-            client_id: str = Form(...),
-        ):
-            result = core.poll(self.store, device_code, client_id)
-            if isinstance(result, Approved):
-                return {"status": "approved", **(result.payload or {})}
-            if isinstance(result, Denied):
-                from fastapi import HTTPException
-                raise HTTPException(status_code=400, detail={"error": "access_denied", "error_description": "the person said no"})
-            if isinstance(result, Expired):
-                from fastapi import HTTPException
-                raise HTTPException(status_code=400, detail={"error": "expired_token", "error_description": "device code expired"})
-            if isinstance(result, InvalidGrant):
-                from fastapi import HTTPException
-                raise HTTPException(status_code=400, detail={"error": "invalid_grant", "error_description": "device code is invalid"})
-            if isinstance(result, SlowDown):
-                from fastapi import HTTPException
-                raise HTTPException(status_code=429, detail={"error": "slow_down", "error_description": f"ask every {result.interval} seconds"})
-            from fastapi import HTTPException
-            raise HTTPException(status_code=202, detail={"error": "authorization_pending", "error_description": "the person has not answered yet"})
+        async def device_endpoint(request):
+            form = await _read_form(request)
+            if form is None:
+                return _to_fastapi(self._json_error("invalid_request", "invalid utf-8 body", 400))
+            return _to_fastapi(self._device(form))
+
+        async def connect_get(request):
+            query: dict[str, list[str]] = {}
+            for k, v in request.query_params.multi_items():
+                query.setdefault(k, []).append(v)
+            return _to_fastapi(self._connect_get(query, dict(request.headers)))
+
+        async def connect_post(request):
+            form = await _read_form(request)
+            if form is None:
+                return _to_fastapi(Response(status=400, body="invalid utf-8 body", headers=dict(_PLAIN_HEADERS), content_type="text/plain"))
+            return _to_fastapi(self._connect_post(form, dict(request.headers)))
+
+        async def token_endpoint(request):
+            form = await _read_form(request)
+            if form is None:
+                return _to_fastapi(self._json_error("invalid_request", "invalid utf-8 body", 400))
+            return _to_fastapi(self._token(form))
+
+        for endpoint in (device_endpoint, connect_get, connect_post, token_endpoint):
+            endpoint.__annotations__ = {"request": Request}
+
+        r.add_api_route("/device", device_endpoint, methods=["POST"])
+        r.add_api_route("/connect", connect_get, methods=["GET"])
+        r.add_api_route("/connect", connect_post, methods=["POST"])
+        r.add_api_route("/token", token_endpoint, methods=["POST"])
 
         return r

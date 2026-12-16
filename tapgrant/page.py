@@ -4,11 +4,32 @@ from __future__ import annotations
 
 import html
 
-from .models import DeviceSession
+from .models import REV_LABELS, DeviceSession, Effect
 
 
 def _escape(value: str) -> str:
     return html.escape(str(value))
+
+
+def _effects_block(effects: list[Effect]) -> str:
+    if not effects:
+        return ""
+    order = ("I", "C", "R")
+    groups: dict[str, list[Effect]] = {rank: [] for rank in order}
+    for effect in effects:
+        groups.setdefault(effect.rev, []).append(effect)
+    parts = ['<ul class="effects">']
+    for rank in order:
+        for effect in groups.get(rank, []):
+            irreversible = ' class="irreversible"' if rank == "I" else ""
+            desc = f'<br><span class="soft">{_escape(effect.description)}</span>' if effect.description else ""
+            parts.append(
+                f"<li{irreversible}><strong>{_escape(effect.title)}</strong>"
+                f' <span class="rank rank-{rank}">{rank}</span>'
+                f'<br><span class="soft">{_escape(REV_LABELS[rank])}</span>{desc}</li>'
+            )
+    parts.append("</ul>")
+    return "\n".join(parts)
 
 
 def default_page(
@@ -19,37 +40,65 @@ def default_page(
 ) -> str:
     name = person_data.get("name") if person_data else None
     greeting = f"<p>Hallo {_escape(name)}</p>" if name else ""
+    effects = session.effects
+    purpose = session.purpose
+    summary = session.summary
 
-    if code_mode == "none":
-        code_block = ""
-    elif code_mode == "type_in":
-        code_block = f"""<p>Gib den Code ein, den dein Gerät anzeigt:</p>
+    code_block = ""
+    form_code_block = ""
+    if code_mode == "type_in":
+        form_code_block = """<p>Gib den Code ein, den dein Gerät anzeigt:</p>
 <p><input name="user_code" autocomplete="off" placeholder="XXX-XXX" style="font: inherit; letter-spacing: .2rem; text-transform: uppercase; padding: .5rem;"></p>"""
-    else:
+    elif code_mode != "none":
         code_block = f"<p>Code bei deinem Gerät: <strong>{_escape(session.user_code)}</strong></p>"
+
+    if purpose == "step_up":
+        title = "Diese Aktion erlauben"
+        lead = f"<p>{_escape(summary)}</p>" if summary else "<p>Eine Aktion braucht dein Ja. Sie lässt sich danach nicht zurücknehmen.</p>"
+        yes_label = "Ja, diese Aktion erlauben"
+        body_effects = _effects_block(effects) or f"<p>Scope: <code>{_escape(session.scope)}</code></p>"
+    else:
+        title = f"{_escape(session.client_id)} möchte zugreifen"
+        lead = f"<p>{_escape(summary)}</p>" if summary else ""
+        yes_label = "Ja, erlauben"
+        if effects:
+            body_effects = _effects_block(effects)
+        else:
+            body_effects = f"<p>Scope: <code>{_escape(session.scope)}</code></p>"
 
     return f"""<!doctype html>
 <html lang="de">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Zugriff erlauben</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>{title if purpose == "step_up" else "Zugriff erlauben"}</title>
 <style>
 body {{ font: 1.1rem/1.4 system-ui, sans-serif; max-width: 34rem; margin: 1rem auto; padding: 0 1rem; }}
 button {{ font: inherit; padding: .7rem 1.5rem; margin-right: .5rem; border-radius: .4rem; border: 2px solid #333; background: #fff; cursor: pointer; }}
 button.yes {{ background: #1d6b3a; color: #fff; border-color: #1d6b3a; }}
-.chip {{ display: inline-block; background: #e3efe6; color: #14532d; border-radius: 1rem; padding: .2rem .75rem; margin: .1rem; }}
+.soft {{ color: #555; font-size: .95rem; }}
+.effects {{ list-style: none; padding: 0; }}
+.effects li {{ border: 1px solid #ddd; border-radius: .5rem; padding: .7rem .9rem; margin: .5rem 0; }}
+.effects li.irreversible {{ border-color: #b45309; background: #fffbeb; }}
+.rank {{ display: inline-block; font-size: .75rem; font-weight: 700; border-radius: .3rem; padding: .1rem .4rem; margin-left: .3rem; }}
+.rank-R {{ background: #e3efe6; color: #14532d; }}
+.rank-C {{ background: #e0e7ff; color: #312e81; }}
+.rank-I {{ background: #ffedd5; color: #9a3412; }}
 input {{ font: inherit; }}
 </style>
 </head>
 <body>
-<h1>{_escape(session.client_id)} möchte zugreifen</h1>
+<h1>{title}</h1>
 {greeting}
+{lead}
 {code_block}
-<p>Scope: <code>{_escape(session.scope)}</code></p>
+{body_effects}
 <p>Nur bestätigen, wenn du das gerade selbst gestartet hast.</p>
 <form method="post" action="/oauth/connect">
-<button class="yes" name="choice" value="yes">Ja, erlauben</button>
+{form_code_block}
+<button class="yes" name="choice" value="yes">{_escape(yes_label)}</button>
 <button name="choice" value="no">Nein</button>
 </form>
 </body>
@@ -59,34 +108,38 @@ input {{ font: inherit; }}
 def open_link_page(verification_uri: str) -> str:
     return f"""<!doctype html>
 <html lang="de">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
 <title>Link öffnen</title></head>
 <body><p>Öffne den Link von deinem Gerät: <code>{_escape(verification_uri)}?c=...</code></p></body>
 </html>"""
 
 
 def needs_login_page(verification_uri: str) -> str:
-    return f"""<!doctype html>
+    return """<!doctype html>
 <html lang="de">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
 <title>Anmeldung nötig</title></head>
 <body><p>Bitte melde dich an, um den Zugriff zu bestätigen.</p></body>
 </html>"""
 
 
 def approved_page(session: DeviceSession) -> str:
+    if session.purpose == "step_up":
+        body = "<p>Die Aktion ist freigegeben. Dein Assistent merkt es von selbst.</p>"
+    else:
+        body = f"<p>{_escape(session.client_id)} hat jetzt Zugriff auf <code>{_escape(session.scope)}</code>.</p>"
     return f"""<!doctype html>
 <html lang="de">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Verbunden</title></head>
-<body><h1>Verbunden</h1><p>{_escape(session.client_id)} hat jetzt Zugriff auf <code>{_escape(session.scope)}</code>.</p></body>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<title>{"Erlaubt" if session.purpose == "step_up" else "Verbunden"}</title></head>
+<body><h1>{"Erlaubt" if session.purpose == "step_up" else "Verbunden"}</h1>{body}</body>
 </html>"""
 
 
 def denied_page() -> str:
     return """<!doctype html>
 <html lang="de">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
 <title>Abgelehnt</title></head>
 <body><h1>Abgelehnt</h1><p>Der Zugriff wurde nicht erlaubt.</p></body>
 </html>"""
