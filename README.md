@@ -4,6 +4,8 @@ Plug-and-play [OAuth 2.0 Device Authorization Grant](https://tools.ietf.org/html
 
 The assistant runs on a device without a browser. The human has a browser. `tapgrant` connects them with one link and one confirmation click.
 
+![tapgrant in action](docs/demo.gif)
+
 ## The three modes
 
 `tapgrant` is not tied to one UX. Pick the policy that fits your app and threat model.
@@ -20,27 +22,27 @@ The default is `compare_code()`.
 
 ```mermaid
 sequenceDiagram
-    participant D as Device / assistant
+    participant A as Agent / CLI
     participant S as Server (tapgrant)
-    participant B as Human browser
+    participant P as Human phone (1 tap)
 
-    D->>S: POST /oauth/device<br/>client_id, scope, resource
-    S-->>D: device_code, user_code, verification_uri_complete, interval
+    A->>S: POST /oauth/device<br/>client_id, scope, resource
+    S-->>A: device_code, user_code, verification_uri_complete, interval
 
-    Note over D,B: Device shows link + code to the human
+    Note over A,P: Agent shows 1-use link + compare code (e.g. K7M9-P4Q2)
 
-    B->>S: GET /oauth/connect?c=<link_secret>
-    S-->>B: Set-Cookie: tapgrant_seat<br/>Redirect to /oauth/connect
+    P->>S: GET /oauth/connect?c=<link_secret>
+    S-->>P: 303 Redirect + Set-Cookie: tapgrant_seat<br/>(link consumed once)
 
-    B->>S: GET /oauth/connect (with seat cookie)
-    S-->>B: Approval page showing the same code
+    P->>S: GET /oauth/connect (with seat cookie)
+    S-->>P: Approval page (compare code + R/C/I effects)
 
-    B->>S: POST /oauth/connect choice=yes
-    S-->>B: Approved page
+    P->>S: POST /oauth/connect choice=yes (1 tap)
+    S-->>P: Approved — you can close this tab
 
     loop Every interval seconds
-        D->>S: POST /oauth/token<br/>device_code, client_id
-        S-->>D: authorization_pending / slow_down / access_denied / tokens
+        A->>S: POST /oauth/token<br/>device_code, client_id
+        S-->>A: 202 authorization_pending / 429 slow_down / 200 OK tokens
     end
 ```
 
@@ -218,6 +220,205 @@ _, _, step = core.start(
 | `GET`  | `/oauth/connect` | Show the approval page |
 | `POST` | `/oauth/connect` | Human approves or denies |
 | `POST` | `/oauth/token` | Device polls for the result |
+
+## Using tapgrant from TypeScript, Go, Rust, PHP, or other languages
+
+The wire protocol is plain HTTP — standard `application/x-www-form-urlencoded` requests and JSON responses (RFC 8628 plus a single-use link and browser seat cookie) — so any language works out of the box. You have two options:
+
+### Option A: Call a `tapgrant` HTTP sidecar (or any `tapgrant`-powered server)
+
+Run `tapgrant` behind FastAPI/Uvicorn as a tiny auth sidecar (or call an existing `tapgrant` server directly). Any CLI, agent, or backend starts the flow with `POST /oauth/device` and polls `POST /oauth/token`:
+
+#### TypeScript (`fetch`)
+
+```ts
+const base = "https://app.example/oauth";
+
+const start = await fetch(`${base}/device`, {
+  method: "POST",
+  body: new URLSearchParams({
+    client_id: "agent-cli",
+    scope: "read apply",
+    resource: "https://app.example/mcp",
+  }),
+}).then((r) => r.json());
+
+console.log(`Open once: ${start.verification_uri_complete}`);
+if (start.user_code) console.log(`Compare code: ${start.user_code}`);
+
+let intervalMs = (start.interval ?? 5) * 1000;
+while (true) {
+  await new Promise((r) => setTimeout(r, intervalMs));
+  const res = await fetch(`${base}/token`, {
+    method: "POST",
+    body: new URLSearchParams({ device_code: start.device_code, client_id: "agent-cli" }),
+  });
+  const data = await res.json();
+  if (res.status === 200) { console.log("Connected:", data.access_token); break; }
+  if (data.error === "slow_down") { intervalMs += 5000; continue; }
+  if (data.error !== "authorization_pending") throw new Error(data.error);
+}
+```
+
+#### Go (`net/http`)
+
+```go
+base := "https://app.example/oauth"
+
+resp, err := http.PostForm(base+"/device", url.Values{
+    "client_id": {"agent-cli"},
+    "scope":     {"read apply"},
+    "resource":  {"https://app.example/mcp"},
+})
+if err != nil {
+    return err
+}
+defer resp.Body.Close()
+
+var start struct {
+    DeviceCode string `json:"device_code"`
+    UserCode   string `json:"user_code"`
+    URI        string `json:"verification_uri_complete"`
+    Interval   int    `json:"interval"`
+}
+_ = json.NewDecoder(resp.Body).Decode(&start)
+fmt.Printf("Open once: %s\nCompare code: %s\n", start.URI, start.UserCode)
+
+wait := time.Duration(start.Interval) * time.Second
+for {
+    time.Sleep(wait)
+    r, err := http.PostForm(base+"/token", url.Values{
+        "device_code": {start.DeviceCode},
+        "client_id":   {"agent-cli"},
+    })
+    if err != nil {
+        return err
+    }
+    var body map[string]any
+    _ = json.NewDecoder(r.Body).Decode(&body)
+    r.Body.Close()
+
+    if r.StatusCode == http.StatusOK {
+        fmt.Println("Connected:", body["access_token"])
+        break
+    }
+    if body["error"] == "slow_down" {
+        wait += 5 * time.Second
+    } else if body["error"] != "authorization_pending" {
+        return fmt.Errorf("device flow failed: %v", body["error"])
+    }
+}
+```
+
+#### Rust (`reqwest`)
+
+```rust
+let client = reqwest::Client::new();
+let base = "https://app.example/oauth";
+
+let start: serde_json::Value = client
+    .post(format!("{base}/device"))
+    .form(&[
+        ("client_id", "agent-cli"),
+        ("scope", "read apply"),
+        ("resource", "https://app.example/mcp"),
+    ])
+    .send().await?
+    .json().await?;
+
+println!("Open once: {}", start["verification_uri_complete"].as_str().unwrap_or(""));
+if let Some(code) = start["user_code"].as_str() {
+    println!("Compare code: {code}");
+}
+
+let device_code = start["device_code"].as_str().unwrap();
+let mut wait = std::time::Duration::from_secs(start["interval"].as_u64().unwrap_or(5));
+loop {
+    tokio::time::sleep(wait).await;
+    let res = client
+        .post(format!("{base}/token"))
+        .form(&[("device_code", device_code), ("client_id", "agent-cli")])
+        .send().await?;
+    let status = res.status();
+    let data: serde_json::Value = res.json().await?;
+    if status == reqwest::StatusCode::OK {
+        println!("Connected: {}", data["access_token"]);
+        break;
+    }
+    match data["error"].as_str() {
+        Some("authorization_pending") => continue,
+        Some("slow_down") => wait += std::time::Duration::from_secs(5),
+        other => anyhow::bail!("device flow failed: {other:?}"),
+    }
+}
+```
+
+#### PHP (`curl_init` — standard library, zero dependencies)
+
+```php
+<?php
+$base = 'https://app.example/oauth';
+
+$postForm = static function (string $url, array $fields): array {
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_POST           => true,
+        CURLOPT_POSTFIELDS     => http_build_query($fields),
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HTTPHEADER     => ['Accept: application/json'],
+    ]);
+    $raw    = curl_exec($ch);
+    $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    return [$status, json_decode($raw ?: '{}', true) ?? []];
+};
+
+[, $start] = $postForm("$base/device", [
+    'client_id' => 'agent-cli',
+    'scope'     => 'read apply',
+    'resource'  => 'https://app.example/mcp',
+]);
+
+echo "Open once: {$start['verification_uri_complete']}\n";
+if (!empty($start['user_code'])) {
+    echo "Compare code: {$start['user_code']}\n";
+}
+
+$interval = (int) ($start['interval'] ?? 5);
+while (true) {
+    sleep($interval);
+    [$status, $data] = $postForm("$base/token", [
+        'device_code' => $start['device_code'],
+        'client_id'   => 'agent-cli',
+    ]);
+    if ($status === 200) {
+        echo "Connected: {$data['access_token']}\n";
+        break;
+    }
+    if (($data['error'] ?? '') === 'slow_down') {
+        $interval += 5;
+        continue;
+    }
+    if (($data['error'] ?? '') !== 'authorization_pending') {
+        throw new RuntimeException('Device flow failed: ' . ($data['error'] ?? 'unknown'));
+    }
+}
+```
+
+### Option B: Implement the protocol directly (~400 lines in any language)
+
+Because `tapgrant` has no framework magic, you can also port the server side natively into Go, TypeScript, Rust, or PHP in ~400 lines. Expose the **3 core endpoints**:
+
+1. `POST /oauth/device` — mint `device_code`, `link_secret`, and optional `user_code`; store the session in `waiting` state and return the RFC 8628 JSON payload.
+2. `GET` / `POST /oauth/connect` — redeem `?c=<link_secret>` into a browser seat cookie, render the approval page (showing the compare code and human-readable `R`/`C`/`I` effects), and record `approved` (with your app's token payload) or `denied`.
+3. `POST /oauth/token` — let the device poll for `authorization_pending` (`202`), `slow_down` (`429`), `access_denied` / `expired_token` / `invalid_grant` (`400`), or the approved token payload (`200`).
+
+Preserve these **4 data invariants** so your native implementation keeps the same security guarantees:
+
+1. **SHA-256 hashing**: store only `SHA-256(device_code)`, `SHA-256(link_secret)`, and `SHA-256(seat)` in your database — never raw secrets.
+2. **Atomic single-use link consumption**: `GET /oauth/connect?c=<link_secret>` must verify `state = waiting`, `until > now`, clear `link_hash`, and write `seat_hash` inside one atomic transaction (returning `410 Gone` to any replay or concurrent race).
+3. **Seat cookie binding**: respond to `?c=...` with `303 See Other` to `/oauth/connect`, `Referrer-Policy: no-referrer`, and `Set-Cookie: tapgrant_seat=<seat>; HttpOnly; Secure; SameSite=Lax` so the secret leaves the URL immediately and only that browser can submit `POST /oauth/connect`.
+4. **Atomic poll consumption**: `POST /oauth/token` must compare `client_id` in constant time, enforce `interval` (increasing it on `slow_down`), and atomically delete the session row on `approved`, `denied`, or `expired` so tokens are delivered at most once.
 
 ## Agent instructions
 
