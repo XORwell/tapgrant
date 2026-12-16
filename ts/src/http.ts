@@ -98,6 +98,7 @@ export interface TapGrantOptions {
   cookiePath?: string;
   cookieSecure?: boolean;
   maxCodeAttempts?: number;
+  loginUrl?: string;
   now?: () => number;
 }
 
@@ -213,6 +214,7 @@ export class TapGrant {
   readonly cookiePath: string;
   readonly cookieSecure: boolean;
   readonly maxCodeAttempts: number;
+  readonly loginUrl: string | undefined;
   private readonly nowFn: () => number;
 
   private readonly inFlight = new Set<string>();
@@ -239,6 +241,7 @@ export class TapGrant {
     this.cookiePath = options.cookiePath ?? "/";
     this.cookieSecure = options.cookieSecure ?? true;
     this.maxCodeAttempts = Math.max(1, options.maxCodeAttempts ?? DEFAULTS.max_code_attempts);
+    this.loginUrl = options.loginUrl || undefined;
     this.nowFn = options.now ?? currentTimestamp;
   }
 
@@ -480,6 +483,29 @@ export class TapGrant {
     }
   }
 
+  private buildLoginRedirectLocation(): string {
+    const template = this.loginUrl!;
+    const encodedNext = encodeURIComponent(this.connectPath);
+    if (template.includes("{next}")) {
+      return template.replaceAll("{next}", encodedNext);
+    }
+    const sep = template.includes("?") ? "&" : "?";
+    return `${template}${sep}next=${encodedNext}`;
+  }
+
+  private needsLoginResponse(): Response {
+    if (this.loginUrl) {
+      return new Response("", {
+        status: 303,
+        headers: {
+          Location: this.buildLoginRedirectLocation(),
+          ...PLAIN_SECURITY_HEADERS,
+        },
+      });
+    }
+    return this.htmlResponse(renderNeedsLoginPage(this.verificationUri), 403);
+  }
+
   /**
    * Handle GET /connect — consume single-use link (303 + seat cookie) or render approval page.
    */
@@ -514,7 +540,7 @@ export class TapGrant {
       if (this.policy.codeMode === "type_in" && this.policy.linkMode === "none") {
         const person = await this.getPerson(request);
         if (!person) {
-          return this.htmlResponse(renderNeedsLoginPage(this.verificationUri), 403);
+          return this.needsLoginResponse();
         }
         const placeholder: DeviceSession = {
           deviceHash: "",
@@ -547,7 +573,7 @@ export class TapGrant {
 
     const person = await this.getPerson(request);
     if (!person) {
-      return this.htmlResponse(renderNeedsLoginPage(this.verificationUri), 403);
+      return this.needsLoginResponse();
     }
 
     const html = this.renderPage({

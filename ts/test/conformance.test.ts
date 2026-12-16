@@ -921,4 +921,85 @@ describe("HTTP TapGrant end-to-end (Web Standard Request/Response)", () => {
     assert.equal(deniedTok.status, ERROR_STATUS_CODES.access_denied);
     assert.equal(((await deniedTok.json()) as Record<string, unknown>)["error"], "access_denied");
   });
+
+  it("redirects logged-out users to loginUrl while preserving the tapgrant_seat cookie", async () => {
+    const store = new MemoryStore();
+    const tg = new TapGrant({
+      store,
+      policy: Policy.compareCode(),
+      verificationUri: "https://app.example.com/oauth/connect",
+      prefix: "/oauth",
+      loginUrl: "/login?next={next}",
+      getPerson: (req) => {
+        const cookie = req.headers.get("cookie") ?? "";
+        return cookie.includes("app_session=valid") ? { id: "u42", data: { name: "Sam" } } : null;
+      },
+      onApprove: (_session, ctx) => ({ access_token: `tok_${ctx.personId}` }),
+    });
+
+    const startResp = await tg.handle(
+      new Request("https://app.example.com/oauth/device", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: "cli_1",
+          scope: "read",
+          resource: "https://app.example.com/api",
+        }),
+      }),
+    );
+    assert.equal(startResp.status, 200);
+    const started = (await startResp.json()) as Record<string, unknown>;
+
+    // 1. Open single-use link while logged out -> 303 + tapgrant_seat cookie
+    const openResp = await tg.handle(new Request(String(started["verification_uri_complete"])));
+    assert.equal(openResp.status, 303);
+    const seatCookie = extractCookiePair(openResp.headers.get("set-cookie"));
+
+    // 2. GET /oauth/connect while still logged out -> 303 redirect to loginUrl
+    const redirectResp = await tg.handle(
+      new Request("https://app.example.com/oauth/connect", {
+        headers: { Cookie: seatCookie },
+      }),
+    );
+    assert.equal(redirectResp.status, 303);
+    assert.equal(redirectResp.headers.get("location"), "/login?next=%2Foauth%2Fconnect");
+    assert.equal(redirectResp.headers.get("cache-control"), "no-store");
+    assert.equal(redirectResp.headers.get("referrer-policy"), "no-referrer");
+
+    // 3. After app login, GET /oauth/connect with tapgrant_seat + app_session -> approval card
+    const cardResp = await tg.handle(
+      new Request("https://app.example.com/oauth/connect", {
+        headers: { Cookie: `${seatCookie}; app_session=valid` },
+      }),
+    );
+    assert.equal(cardResp.status, 200);
+    const html = await cardResp.text();
+    assert.ok(html.includes(String(started["user_code"])));
+    assert.ok(html.includes("Sam"));
+
+    // Also verify loginUrl formatting variants (without {next} placeholder and with existing query)
+    for (const [loginUrl, expected] of [
+      ["/login", "/login?next=%2Foauth%2Fconnect"],
+      ["/login?from=agent", "/login?from=agent&next=%2Foauth%2Fconnect"],
+      ["/sign-in?redirect_url={next}", "/sign-in?redirect_url=%2Foauth%2Fconnect"],
+    ] as const) {
+      const variantTg = new TapGrant({
+        store,
+        policy: Policy.compareCode(),
+        verificationUri: "https://app.example.com/oauth/connect",
+        prefix: "/oauth",
+        loginUrl,
+        getPerson: () => null,
+        onApprove: () => ({}),
+      });
+      const r = await variantTg.handle(
+        new Request("https://app.example.com/oauth/connect", {
+          headers: { Cookie: seatCookie },
+        }),
+      );
+      assert.equal(r.status, 303);
+      assert.equal(r.headers.get("location"), expected);
+    }
+  });
 });

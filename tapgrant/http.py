@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from . import core, page
 from ._spec import (
@@ -96,6 +96,7 @@ class TapGrant:
         cookie_max_age: int | None = None,
         max_code_attempts: int = MAX_USER_CODE_ATTEMPTS,
         cookie_secure: bool = True,
+        login_url: str | None = None,
     ) -> None:
         self.store = store
         self.policy = policy
@@ -108,6 +109,7 @@ class TapGrant:
         self.cookie_max_age = policy.expires_in if cookie_max_age is None else cookie_max_age
         self.max_code_attempts = max(1, max_code_attempts)
         self.cookie_secure = cookie_secure
+        self.login_url = login_url or None
         self._state_lock = threading.Lock()
         self._in_flight: set[str] = set()
         self._code_failures: dict[str, list[float]] = {}
@@ -325,6 +327,33 @@ class TapGrant:
             response.pop("user_code", None)
         return Response(status=200, body=response, headers=dict(_JSON_HEADERS))
 
+    def _login_redirect_location(self) -> str:
+        assert self.login_url is not None
+        next_path = urlsplit(self.verification_uri).path or "/oauth/connect"
+        encoded_next = quote(next_path, safe="")
+        if "{next}" in self.login_url:
+            return self.login_url.replace("{next}", encoded_next)
+        sep = "&" if "?" in self.login_url else "?"
+        return f"{self.login_url}{sep}next={encoded_next}"
+
+    def _needs_login_response(self) -> Response:
+        if self.login_url:
+            return Response(
+                status=303,
+                body="",
+                headers={
+                    "Location": self._login_redirect_location(),
+                    **_PLAIN_HEADERS,
+                },
+                content_type="text/plain",
+            )
+        return Response(
+            status=403,
+            body=page.needs_login_page(self.verification_uri),
+            headers=dict(_HTML_HEADERS),
+            content_type="text/html",
+        )
+
     def _connect_get(self, query: dict[str, list[str]], headers: dict[str, str]) -> Response:
         if DEFAULT_QUERY_PARAM in query:
             link_secrets = query.get(DEFAULT_QUERY_PARAM, [])
@@ -351,12 +380,7 @@ class TapGrant:
             if self.policy.code_mode == "type_in" and self.policy.link_mode == "none":
                 person = self.get_person(headers)
                 if person is None:
-                    return Response(
-                        status=403,
-                        body=page.needs_login_page(self.verification_uri),
-                        headers=dict(_HTML_HEADERS),
-                        content_type="text/html",
-                    )
+                    return self._needs_login_response()
                 person_id, person_data = person
                 placeholder = DeviceSession(device_hash="", link_hash=None, user_code="", client_id="", scope="", resource="")
                 html = self.render_page(placeholder, person_id, person_data, "type_in")
@@ -370,12 +394,7 @@ class TapGrant:
 
         person = self.get_person(headers)
         if person is None:
-            return Response(
-                status=403,
-                body=page.needs_login_page(self.verification_uri),
-                headers=dict(_HTML_HEADERS),
-                content_type="text/html",
-            )
+            return self._needs_login_response()
 
         person_id, person_data = person
         html = self.render_page(session, person_id, person_data, self.code_mode)
@@ -484,6 +503,7 @@ class TapGrant:
                     content_type="text/plain",
                 )
 
+            current.meta["person_id"] = person_id
             payload = self.on_approved(current)
             if not core.approve(self.store, current, payload={"person_id": person_id, **(payload or {})}):
                 return Response(

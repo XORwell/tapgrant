@@ -270,6 +270,290 @@ docker run -p 8080:8080 \
 
 Put your existing reverse proxy or app in front of `/oauth/connect` to inject the logged-in user ID via `X-Tapgrant-Person` (configurable via `TAPGRANT_PERSON_HEADER`). On approval, `tapgrant` calls `TAPGRANT_APPROVE_WEBHOOK` with the approved session so your Go/Rust/PHP backend mints its own token.
 
+## How "using the login your app already has" actually works
+
+`tapgrant` never asks for passwords, never manages user tables, and never replaces your authentication stack. It plugs directly into whatever session cookie, JWT, or auth provider your app already runs — **even when the user is still logged out on their phone when they scan the QR code.**
+
+### What happens in the browser (step by step)
+
+1. **Scan QR / tap link → single-use link burns immediately:**
+   The phone opens `GET /oauth/connect?c=<link_secret>`. Before checking who is logged in, `tapgrant` atomically consumes `<link_secret>`, stores a fresh browser seat in an `HttpOnly` cookie (`tapgrant_seat`), and responds with `303 See Other → /oauth/connect`. The one-time secret leaves the URL immediately so it can never leak into login redirects, server logs, or third-party IdPs.
+2. **Your app checks its own session:**
+   The browser follows the redirect to `GET /oauth/connect` (carrying both `tapgrant_seat` and your app's own cookies). `tapgrant` calls your `get_person(headers)` / `getPerson(request)` callback, which simply reads your existing session cookie or auth helper.
+3. **Already signed in vs. not signed in yet:**
+   - **Already signed in:** your callback returns the user → `tapgrant` renders the 1-tap approval card right away.
+   - **Still logged out:** your callback returns `None` / `null`. When `login_url` (Python) or `loginUrl` (TypeScript) is set — e.g. `login_url="/login?next={next}"` — `tapgrant` responds with `303 See Other → /login?next=%2Foauth%2Fconnect` (`Cache-Control: no-store`, `Referrer-Policy: no-referrer`). The user signs in with your normal login page (password, passkey, Google/GitHub, Clerk, Auth0, Auth.js, …), and your app sends them back to `next` (`/oauth/connect`). Their `tapgrant_seat` cookie is still sitting in the browser, so the approval card appears immediately. *(Without `login_url`, `tapgrant` returns `403` with a built-in "Please sign in first" page.)*
+4. **1-tap Allow → normal app token:**
+   The user taps **Allow** (`POST /oauth/connect`). `tapgrant` calls your `on_approved(session)` / `onApprove(session, ctx)` callback so your backend mints a standard token for your API or MCP server. The waiting agent picks up that token on its next `POST /oauth/token` poll.
+
+### Real-world integrations
+
+#### 1. FastAPI + existing session-cookie auth
+
+```python
+import hashlib
+import secrets
+import sqlite3
+from http.cookies import SimpleCookie
+
+from fastapi import FastAPI
+from tapgrant import Policy, SQLiteStore, TapGrant
+
+app = FastAPI()
+db = sqlite3.connect("app.db", check_same_thread=False)
+
+
+def get_logged_in_user(headers: dict[str, str]) -> tuple[str, dict[str, str]] | None:
+    """Read your app's existing session cookie — no new auth system needed."""
+    raw_cookie = next((v for k, v in headers.items() if k.lower() == "cookie"), "")
+    jar = SimpleCookie()
+    jar.load(raw_cookie)
+    morsel = jar.get("app_session")
+    if morsel is None or not morsel.value:
+        return None
+
+    row = db.execute(
+        "SELECT u.id, u.name FROM sessions s JOIN users u ON u.id = s.user_id "
+        "WHERE s.session_hash = ? AND s.expires_at > unixepoch()",
+        (hashlib.sha256(morsel.value.encode()).hexdigest(),),
+    ).fetchone()
+    if row is None:
+        return None
+    return (str(row[0]), {"name": row[1]})
+
+
+def mint_app_token(session) -> dict[str, str]:
+    """Mint a real bearer token tied to the approving user (stored as SHA-256 hash)."""
+    raw_token = f"myapp_{secrets.token_urlsafe(32)}"
+    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+    db.execute(
+        "INSERT INTO api_tokens (token_hash, user_id, client_id, scope) VALUES (?, ?, ?, ?)",
+        (token_hash, session.meta["person_id"], session.client_id, session.scope),
+    )
+    db.commit()
+    return {"access_token": raw_token, "token_type": "Bearer", "scope": session.scope}
+
+
+tg = TapGrant(
+    store=SQLiteStore(db),
+    policy=Policy.compare_code(),
+    verification_uri="https://app.example/oauth/connect",
+    login_url="/login?next={next}",  # Logged-out users bounce to /login?next=%2Foauth%2Fconnect
+    get_person=get_logged_in_user,
+    on_approved=mint_app_token,
+)
+
+app.include_router(tg.router, prefix="/oauth")
+```
+
+> Make sure your `/login` handler only redirects to safe relative `next` paths (starts with `/` and not `//`), then sends the user back to `next` after setting `app_session`.
+
+#### 2. Next.js App Router + Auth.js / NextAuth (or Clerk)
+
+Drop a single catch-all route at `app/oauth/[...tapgrant]/route.ts`:
+
+```ts
+// app/oauth/[...tapgrant]/route.ts
+import { createHash, randomBytes } from "node:crypto";
+import { auth } from "@/auth"; // Auth.js / NextAuth v5 (for Clerk: import { currentUser } from "@clerk/nextjs/server")
+import { db } from "@/lib/db";
+import { Policy, TapGrant } from "@tapgrant/core"; // or your local ts/src/index.ts
+
+const tg = new TapGrant({
+  store: myPostgresOrSqliteStore, // implements tapgrant's DeviceStore interface
+  policy: Policy.compareCode(),
+  verificationUri: `${process.env.APP_URL}/oauth/connect`,
+  prefix: "/oauth",
+  // For Clerk, use "/sign-in?redirect_url={next}"
+  // For Auth.js / NextAuth, use "/login?callbackUrl={next}"
+  loginUrl: "/sign-in?redirect_url={next}",
+  getPerson: async () => {
+    // Auth.js / NextAuth:
+    const session = await auth();
+    if (!session?.user?.id) return null;
+    return {
+      id: session.user.id,
+      data: { name: session.user.name ?? session.user.email ?? session.user.id },
+    };
+
+    // Clerk alternative (2 lines):
+    // const user = await currentUser();
+    // return user ? { id: user.id, data: { name: user.firstName ?? user.id } } : null;
+  },
+  onApprove: async (deviceSession, ctx) => {
+    const rawToken = `myapp_${randomBytes(32).toString("base64url")}`;
+    const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+    await db.apiToken.create({
+      data: {
+        tokenHash,
+        userId: ctx.personId,
+        clientId: deviceSession.clientId,
+        scope: deviceSession.scope,
+      },
+    });
+    return {
+      access_token: rawToken,
+      token_type: "Bearer",
+      scope: deviceSession.scope,
+    };
+  },
+});
+
+export const GET = (req: Request) => tg.handle(req);
+export const POST = (req: Request) => tg.handle(req);
+```
+
+#### 3. Django (`request.user` + `SessionMiddleware`)
+
+Because Django's `SessionMiddleware` and `AuthenticationMiddleware` already populate `request.user`, wiring `TapGrant` takes one 15-line view:
+
+```python
+# views.py
+import hashlib
+import secrets
+import sqlite3
+from contextvars import ContextVar
+
+from django.conf import settings
+from django.http import HttpRequest, HttpResponse
+from django.views.decorators.csrf import csrf_exempt
+from tapgrant import Policy, SQLiteStore, TapGrant
+
+from .models import ApiToken
+
+_current_user: ContextVar = ContextVar("tapgrant_user", default=None)
+
+
+def _get_person(_headers: dict[str, str]):
+    user = _current_user.get()
+    if user is None or not user.is_authenticated:
+        return None
+    return (str(user.pk), {"name": user.get_full_name() or user.get_username()})
+
+
+def _on_approved(session) -> dict[str, str]:
+    raw_token = f"myapp_{secrets.token_urlsafe(32)}"
+    ApiToken.objects.create(
+        user_id=session.meta["person_id"],
+        client_id=session.client_id,
+        scope=session.scope,
+        token_hash=hashlib.sha256(raw_token.encode()).hexdigest(),
+    )
+    return {"access_token": raw_token, "token_type": "Bearer", "scope": session.scope}
+
+
+tg = TapGrant(
+    store=SQLiteStore(sqlite3.connect(settings.BASE_DIR / "tapgrant.db", check_same_thread=False)),
+    policy=Policy.compare_code(),
+    verification_uri=f"{settings.APP_URL}/oauth/connect",
+    login_url=f"{settings.LOGIN_URL}?next={{next}}",
+    get_person=_get_person,
+    on_approved=_on_approved,
+)
+
+
+@csrf_exempt  # /oauth/device & /oauth/token are agent APIs; /oauth/connect is bound to HttpOnly tapgrant_seat
+def tapgrant_view(request: HttpRequest) -> HttpResponse:
+    ctx_token = _current_user.set(request.user)
+    try:
+        resp = tg.serve(
+            method=request.method,
+            path=request.path,
+            query={k: request.GET.getlist(k) for k in request.GET},
+            headers=dict(request.headers),
+            body=request.body,
+        )
+    finally:
+        _current_user.reset(ctx_token)
+    out = HttpResponse(resp.to_bytes(), status=resp.status, content_type=resp.content_type)
+    for k, v in resp.headers.items():
+        out[k] = v
+    return out
+```
+
+Mount all three endpoints in `urls.py`:
+
+```python
+# urls.py
+from django.urls import path
+from .views import tapgrant_view
+
+urlpatterns = [
+    path("oauth/device", tapgrant_view),
+    path("oauth/connect", tapgrant_view),
+    path("oauth/token", tapgrant_view),
+]
+```
+
+#### 4. Sidecar behind Nginx / Caddy (Go, Rust, PHP, Java, …)
+
+Run the sidecar bound strictly to `127.0.0.1` so only your reverse proxy can talk to it:
+
+```bash
+tapgrant serve \
+  --host 127.0.0.1 \
+  --port 8080 \
+  --base-url https://app.example \
+  --prefix /oauth \
+  --db /data/tapgrant.db \
+  --login-url "/login?next={next}" \
+  --approve-webhook http://127.0.0.1:3000/internal/tapgrant-approve
+```
+
+Put Nginx `auth_request` (or Caddy `forward_auth`) in front of `/oauth/`:
+
+```nginx
+# Internal subrequest on your existing Go/Rust/PHP app:
+# Reads the browser's normal session cookie and ALWAYS returns 200:
+#   - logged in  -> X-User-Id: <user_id>, X-User-Name: <display_name>
+#   - logged out -> empty headers (so tapgrant consumes ?c= first, then 303s to /login?next=%2Foauth%2Fconnect)
+location = /internal/auth-check {
+    internal;
+    proxy_pass http://127.0.0.1:3000/internal/auth-check;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Cookie $http_cookie;
+}
+
+# Browser approval endpoint: inject verified user identity from auth_request
+location = /oauth/connect {
+    auth_request /internal/auth-check;
+    auth_request_set $tapgrant_person $upstream_http_x_user_id;
+    auth_request_set $tapgrant_name   $upstream_http_x_user_name;
+
+    # SECURITY CRITICAL: overwrite any client-supplied headers so external callers cannot spoof identity!
+    proxy_set_header X-Tapgrant-Person      $tapgrant_person;
+    proxy_set_header X-Tapgrant-Person-Name $tapgrant_name;
+    proxy_pass http://127.0.0.1:8080;
+}
+
+# Agent endpoints (/oauth/device and /oauth/token): no user session, strip identity headers
+location ~ ^/oauth/(device|token)$ {
+    proxy_set_header X-Tapgrant-Person      "";
+    proxy_set_header X-Tapgrant-Person-Name "";
+    proxy_pass http://127.0.0.1:8080;
+}
+```
+
+> **Security note (reverse proxy):** Your reverse proxy **must always strip or overwrite `X-Tapgrant-Person` and `X-Tapgrant-Person-Name`** on every inbound request from the internet, and port `8080` must only listen on `127.0.0.1` / an internal Docker network. Never expose the sidecar directly when relying on proxy identity headers. *(With Caddy, use `forward_auth` with `copy_headers X-Tapgrant-Person X-Tapgrant-Person-Name` and `header_up -X-Tapgrant-Person` on agent routes.)*
+
+When the user taps **Allow**, the sidecar `POST`s JSON to `--approve-webhook`:
+
+```json
+{
+  "device_hash": "a1b2c3...",
+  "person_id": "user_42",
+  "client_id": "agent-cli",
+  "scope": "read write",
+  "resource": "https://app.example/mcp",
+  "purpose": "connect",
+  "summary": null,
+  "effects": []
+}
+```
+
+Your backend mints its normal token for `person_id` and responds with `200 OK` JSON (e.g. `{"access_token": "myapp_...", "token_type": "Bearer"}`), which `tapgrant` delivers once to the polling agent.
+
 ## Policies
 
 ```python

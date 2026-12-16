@@ -12,6 +12,7 @@ Environment variables (CLI flags override env vars):
     TAPGRANT_POLICY           Policy preset name (default: compare_code)
     TAPGRANT_COOKIE_SECURE    "true"/"false" (default: true iff base_url is https)
     TAPGRANT_APPROVE_WEBHOOK  Optional HTTP URL called on approval to mint tokens
+    TAPGRANT_LOGIN_URL        Optional login URL to 303-redirect logged-out browsers (supports {next})
     TAPGRANT_PERSON_HEADER    Header carrying authenticated person ID (default: X-Tapgrant-Person)
     TAPGRANT_DEMO_PERSON      Optional fallback person ID for local testing/demos
 """
@@ -79,6 +80,7 @@ class SidecarConfig:
     policy: str = "compare_code"
     cookie_secure: bool | None = None
     approve_webhook: str | None = None
+    login_url: str | None = None
     person_header: str = "X-Tapgrant-Person"
     demo_person: str | None = None
     quiet: bool = False
@@ -102,6 +104,7 @@ def _call_approve_webhook(url: str, session: DeviceSession) -> dict[str, Any]:
     body = json.dumps(
         {
             "device_hash": session.device_hash,
+            "person_id": session.meta.get("person_id"),
             "client_id": session.client_id,
             "scope": session.scope,
             "resource": session.resource,
@@ -192,6 +195,7 @@ def build_tapgrant(
         get_person=get_person,
         render_page=render_page,
         cookie_secure=cookie_secure,
+        login_url=config.login_url,
     )
     return tg, conn
 
@@ -354,6 +358,7 @@ def _config_from_args(args: argparse.Namespace) -> SidecarConfig:
     approve_webhook = (
         args.approve_webhook if args.approve_webhook is not None else env.get("TAPGRANT_APPROVE_WEBHOOK")
     )
+    login_url = args.login_url if args.login_url is not None else env.get("TAPGRANT_LOGIN_URL")
     person_header = (
         args.person_header if args.person_header is not None else env.get("TAPGRANT_PERSON_HEADER", "X-Tapgrant-Person")
     )
@@ -372,6 +377,7 @@ def _config_from_args(args: argparse.Namespace) -> SidecarConfig:
         policy=policy,
         cookie_secure=cookie_secure,
         approve_webhook=approve_webhook or None,
+        login_url=login_url or None,
         person_header=person_header,
         demo_person=demo_person or None,
         quiet=args.quiet,
@@ -604,6 +610,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--approve-webhook",
         default=None,
         help="Optional webhook URL invoked on approval to mint tokens (env: TAPGRANT_APPROVE_WEBHOOK)",
+    )
+    serve_p.add_argument(
+        "--login-url",
+        default=None,
+        help="Optional login URL to 303-redirect logged-out browsers; supports {next} placeholder (env: TAPGRANT_LOGIN_URL)",
     )
     serve_p.add_argument(
         "--person-header",

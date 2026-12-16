@@ -2,7 +2,7 @@
 
 import pytest
 
-from tapgrant import Effect, MemoryStore, Policy, core, guide, page
+from tapgrant import Effect, MemoryStore, Policy, TapGrant, core, guide, page
 
 
 @pytest.fixture
@@ -195,3 +195,117 @@ def test_guide_mentions_step_up_and_ranks():
     assert hinted["purpose"] == "step_up"
     assert hinted["show_the_person"] == ["verification_uri_complete"]
     assert any("step-up" in line.lower() or "Irreversible" in line or "irreversible" in line for line in hinted["ranks"])
+
+
+def test_login_url_redirects_logged_out_user_and_preserves_seat(store):
+    sessions = {"app_sess_123": ("u42", {"name": "Sam"})}
+
+    def get_person(headers: dict[str, str]):
+        raw_cookie = next((v for k, v in headers.items() if k.lower() == "cookie"), "")
+        for part in raw_cookie.split(";"):
+            name, _, val = part.strip().partition("=")
+            if name == "app_session" and val in sessions:
+                return sessions[val]
+        return None
+
+    tg = TapGrant(
+        store=store,
+        policy=Policy.compare_code(),
+        verification_uri="https://example.com/oauth/connect",
+        on_approved=lambda s: {"access_token": f"tok_{s.meta['person_id']}"},
+        get_person=get_person,
+        login_url="/login?next={next}",
+    )
+
+    # 1. Start device flow
+    start_resp = tg.serve(
+        "POST",
+        "/oauth/device",
+        {},
+        {},
+        {"client_id": ["cli_1"], "scope": ["read"], "resource": ["https://example.com/api"]},
+    )
+    assert start_resp.status == 200
+    started = start_resp.body
+    assert isinstance(started, dict)
+    link_secret = started["verification_uri_complete"].split("?c=", 1)[1]
+
+    # 2. Opening single-use link while logged out burns link & sets tapgrant_seat cookie
+    open_resp = tg.serve("GET", "/oauth/connect", {"c": [link_secret]}, {})
+    assert open_resp.status == 303
+    assert open_resp.headers["Location"] == "https://example.com/oauth/connect"
+    seat_cookie = open_resp.headers["Set-Cookie"].split(";", 1)[0]
+    assert seat_cookie.startswith("tapgrant_seat=")
+
+    # 3. Following redirect while still logged out -> 303 to login_url with encoded next path
+    login_redirect = tg.serve("GET", "/oauth/connect", {}, {"Cookie": seat_cookie})
+    assert login_redirect.status == 303
+    assert login_redirect.headers["Location"] == "/login?next=%2Foauth%2Fconnect"
+    assert login_redirect.headers["Cache-Control"] == "no-store"
+    assert login_redirect.headers["Referrer-Policy"] == "no-referrer"
+
+    # 4. After user logs in (both tapgrant_seat + app_session present) -> approval card renders
+    card_resp = tg.serve(
+        "GET",
+        "/oauth/connect",
+        {},
+        {"Cookie": f"{seat_cookie}; app_session=app_sess_123"},
+    )
+    assert card_resp.status == 200
+    assert isinstance(card_resp.body, str)
+    assert started["user_code"] in card_resp.body
+    assert "Sam" in card_resp.body
+
+    # 5. User approves and agent receives minted token
+    approve_resp = tg.serve(
+        "POST",
+        "/oauth/connect",
+        {},
+        {"Cookie": f"{seat_cookie}; app_session=app_sess_123"},
+        {"choice": ["yes"]},
+    )
+    assert approve_resp.status == 200
+    tok_resp = tg.serve(
+        "POST",
+        "/oauth/token",
+        {},
+        {},
+        {"device_code": [started["device_code"]], "client_id": ["cli_1"]},
+    )
+    assert tok_resp.status == 200
+    assert tok_resp.body == {"status": "approved", "person_id": "u42", "access_token": "tok_u42"}
+
+
+@pytest.mark.parametrize(
+    ("login_url", "expected_location"),
+    [
+        ("/login", "/login?next=%2Foauth%2Fconnect"),
+        ("/login?from=agent", "/login?from=agent&next=%2Foauth%2Fconnect"),
+        ("/sign-in?redirect_url={next}", "/sign-in?redirect_url=%2Foauth%2Fconnect"),
+    ],
+)
+def test_login_url_formats_next_parameter(store, login_url: str, expected_location: str):
+    tg = TapGrant(
+        store=store,
+        policy=Policy.compare_code(),
+        verification_uri="https://example.com/oauth/connect",
+        on_approved=lambda _s: {},
+        get_person=lambda _h: None,
+        login_url=login_url,
+    )
+    _, link_secret, _ = core.start(
+        store,
+        Policy.compare_code(),
+        client_id="cli_1",
+        scope="read",
+        resource="https://example.com/api",
+        verification_uri="https://example.com/oauth/connect",
+    )
+    open_resp = tg.serve("GET", "/oauth/connect", {"c": [link_secret]}, {})
+    seat_cookie = open_resp.headers["Set-Cookie"].split(";", 1)[0]
+
+    resp = tg.serve("GET", "/oauth/connect", {}, {"Cookie": seat_cookie})
+    assert resp.status == 303
+    assert resp.headers["Location"] == expected_location
+    assert resp.headers["Cache-Control"] == "no-store"
+    assert resp.headers["Referrer-Policy"] == "no-referrer"
