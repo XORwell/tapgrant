@@ -49,7 +49,7 @@ def start(
     now = now if now is not None else _now()
     device_code = _random_token(DEVICE_CODE_PREFIX)
     link_secret = _random_token(LINK_PREFIX)
-    user_code = make_user_code()
+    user_code = make_user_code() if policy.code_mode != "none" else ""
 
     session = DeviceSession(
         device_hash=_hash(device_code),
@@ -66,14 +66,15 @@ def start(
     store.create(session)
 
     verification_uri_complete = f"{verification_uri}?{urlencode({'c': link_secret})}"
-    response = {
+    response: dict[str, Any] = {
         "device_code": device_code,
-        "user_code": user_code,
         "verification_uri": verification_uri,
         "verification_uri_complete": verification_uri_complete,
         "expires_in": policy.expires_in,
         "interval": policy.interval,
     }
+    if policy.code_mode != "none":
+        response["user_code"] = user_code
     return device_code, link_secret, response
 
 

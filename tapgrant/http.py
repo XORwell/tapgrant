@@ -29,7 +29,7 @@ class Response:
 
 PersonFn = Callable[[dict[str, str]], tuple[str, dict[str, Any]] | None]
 ApprovedFn = Callable[[DeviceSession], dict[str, Any] | None]
-PageFn = Callable[[DeviceSession, str | None, dict[str, Any]], str]
+PageFn = Callable[[DeviceSession, str | None, dict[str, Any], str], str]
 
 
 class TapGrant:
@@ -52,6 +52,7 @@ class TapGrant:
         self.on_approved = on_approved
         self.get_person = get_person
         self.render_page = render_page or page.default_page
+        self.code_mode = self.policy.code_mode
         self.cookie_name = cookie_name
         self.cookie_max_age = cookie_max_age
 
@@ -124,6 +125,8 @@ class TapGrant:
             resource=resource,
             verification_uri=self.verification_uri,
         )
+        if self.code_mode == "none":
+            response.pop("user_code", None)
         return Response(status=200, body=response, headers={"Cache-Control": "no-store"})
 
     def _connect_get(self, query: dict[str, list[str]], headers: dict[str, str]) -> Response:
@@ -146,6 +149,13 @@ class TapGrant:
         seat = self._held_seat(headers)
         session = core.get_seated(self.store, seat) if seat else None
         if session is None:
+            if self.policy.code_mode == "type_in" and self.policy.link_mode == "none":
+                # Type-in mode without a link: show the form directly.
+                html = page.default_page(
+                    DeviceSession(device_hash="", link_hash=None, user_code="", client_id="", scope="", resource=""),
+                    None, {}, code_mode="type_in"
+                )
+                return Response(status=200, body=html, headers={}, content_type="text/html")
             return Response(
                 status=200,
                 body=page.open_link_page(self.verification_uri),
@@ -163,7 +173,7 @@ class TapGrant:
             )
 
         person_id, person_data = person
-        html = self.render_page(session, person_id, person_data)
+        html = self.render_page(session, person_id, person_data, self.code_mode)
         return Response(
             status=200,
             body=html,
@@ -180,6 +190,12 @@ class TapGrant:
         person = self.get_person(headers)
         if person is None:
             return Response(status=403, body="login required", headers={}, content_type="text/plain")
+
+        if self.code_mode == "type_in":
+            entered = self._one(form, "user_code").upper().replace(" ", "")
+            expected = session.user_code.upper().replace("-", "")
+            if entered != expected:
+                return Response(status=400, body="user code does not match", headers={}, content_type="text/plain")
 
         choice = self._one(form, "choice")
         if choice not in ("yes", "no"):

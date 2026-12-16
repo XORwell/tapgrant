@@ -16,6 +16,7 @@ def steps(
     verification_path: str = "/oauth/connect",
     resource: str | None = None,
     scope: str = "read",
+    code_mode: str = "compare_only",
     register_fields: dict[str, Any] | None = None,
 ) -> list[str]:
     """Return the device-flow steps as plain text for an agent."""
@@ -24,22 +25,39 @@ def steps(
     base_url = base_url.rstrip("/")
     device = f"{base_url}{device_path}"
     token = f"{base_url}{token_path}"
-    connect = f"{base_url}{verification_path}"
 
     said = []
     if register_path:
         fields = register_fields or {"client_name": "<your name>", "grant_types": [GRANT_TYPE, "refresh_token"], "token_endpoint_auth_method": "none"}
         said.append(f"Register once: `POST {base_url}{register_path}` with JSON `{fields}`. Keep the `client_id`.")
 
+    response_fields = "`device_code`, `verification_uri_complete`, `expires_in` and `interval`"
+    if code_mode != "none":
+        response_fields += ", `user_code`"
+
     said.append(
         f"`POST {device}` as a form: `client_id={{{{client_id}}}}`, `scope={scope}`, `resource={resource}`. "
-        f"The answer has `device_code`, `user_code`, `verification_uri_complete`, `expires_in` and `interval`."
+        f"The answer has {response_fields}."
     )
-    said.append(
-        "Show the person `verification_uri_complete` as a link or QR code, and `user_code` beside it. "
-        "The page shows the same code so they can compare. They type nothing. "
-        "The link works once, for the first browser that opens it, and that browser must be theirs."
-    )
+
+    if code_mode == "none":
+        said.append(
+            "Show the person `verification_uri_complete` as a single-use link or QR code. "
+            "They open it in their own browser, sign in if needed, and confirm. "
+            "The link works once, for the first browser that opens it, and that browser must be theirs."
+        )
+    elif code_mode == "compare_only":
+        said.append(
+            "Show the person `verification_uri_complete` as a link or QR code, and `user_code` beside it. "
+            "The page shows the same code so they can compare. They type nothing. "
+            "The link works once, for the first browser that opens it, and that browser must be theirs."
+        )
+    else:  # type_in
+        said.append(
+            "Show the person `verification_uri_complete` as a link or QR code, and `user_code` beside it. "
+            "They open the page and type the code. The link may be omitted; then they browse to the verification page and type the code directly."
+        )
+
     said.append(
         f"Meanwhile `POST {token}` as a form every `interval` seconds, never sooner: `grant_type={GRANT_TYPE}`, `device_code`, `client_id`. "
         "`authorization_pending`: keep waiting. `slow_down`: wait longer. `access_denied`: stop, the person said no. "
@@ -52,12 +70,21 @@ def steps(
     return said
 
 
-def never_rules() -> list[str]:
-    return [
+def never_rules(code_mode: str = "compare_only") -> list[str]:
+    rules = [
         "Never open the link yourself, never answer the page behind it, and never sign in or make an account for the person.",
-        "Keep `device_code` and every token out of the chat, out of addresses and out of logs. "
-        "`verification_uri_complete` and `user_code` are the only things to show the person.",
     ]
+    if code_mode == "none":
+        rules.append(
+            "Keep `device_code` and every token out of the chat, out of addresses and out of logs. "
+            "`verification_uri_complete` is the only thing to show the person."
+        )
+    else:
+        rules.append(
+            "Keep `device_code` and every token out of the chat, out of addresses and out of logs. "
+            "`verification_uri_complete` and `user_code` are the only things to show the person."
+        )
+    return rules
 
 
 def llms_txt_section(
@@ -65,6 +92,7 @@ def llms_txt_section(
     base_url: str,
     resource: str | None = None,
     scope: str = "read",
+    code_mode: str = "compare_only",
     register_path: str | None = "/oauth/register",
     device_path: str = "/oauth/device",
     token_path: str = "/oauth/token",
@@ -90,10 +118,11 @@ def llms_txt_section(
             verification_path=verification_path,
             resource=resource,
             scope=scope,
+            code_mode=code_mode,
             register_fields=register_fields,
         ), 1)),
         "",
-        *(f"- {rule}" for rule in never_rules()),
+        *(f"- {rule}" for rule in never_rules(code_mode=code_mode)),
     ]
     if extra_scope_help:
         lines += ["", f"- {extra_scope_help}"]
@@ -104,6 +133,7 @@ def hint(
     base_url: str,
     resource: str | None = None,
     scope: str = "read",
+    code_mode: str = "compare_only",
     device_path: str = "/oauth/device",
     token_path: str = "/oauth/token",
     register_path: str | None = "/oauth/register",
@@ -120,6 +150,6 @@ def hint(
         "token_endpoint": f"{base_url}{token_path}",
         "resource": resource,
         "scope": scope,
-        "show_the_person": ["verification_uri_complete", "user_code"],
-        "never": never_rules(),
+        "show_the_person": ["verification_uri_complete", *([] if code_mode == "none" else ["user_code"])],
+        "never": never_rules(code_mode=code_mode),
     }

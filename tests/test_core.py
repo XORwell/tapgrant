@@ -26,6 +26,24 @@ def test_start_creates_session(store, policy):
     assert response["interval"] == 5
 
 
+def test_start_link_only_omits_user_code(store):
+    policy = Policy.link_only()
+    device_code, link_secret, response = core.start(
+        store, policy, client_id="cli_1", scope="read", resource="https://example.com/api", verification_uri="https://example.com/connect"
+    )
+    assert "user_code" not in response
+    assert link_secret.startswith("tgv_")
+
+
+def test_start_type_in_returns_user_code(store):
+    policy = Policy.type_in_code()
+    device_code, _, response = core.start(
+        store, policy, client_id="cli_1", scope="read", resource="https://example.com/api", verification_uri="https://example.com/connect"
+    )
+    assert "user_code" in response
+    assert response["user_code"].count("-") == 1
+
+
 def test_poll_returns_pending(store, policy):
     device_code, _, _ = core.start(store, policy, client_id="cli_1", scope="read", resource="https://example.com/api", verification_uri="https://example.com/connect")
     result = core.poll(store, device_code, "cli_1")
