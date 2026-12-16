@@ -24,12 +24,12 @@ class DeviceState(str, Enum):
 
 @dataclass
 class Effect:
-    """A human-readable consequence of a grant (AGAC Grant-plane currency).
+    """A human-readable consequence shown on the approval page.
 
-    `rev` follows AGAC reversibility ranks:
-    - R: reads / trivially reversible
-    - C: writes with a compensating inverse
-    - I: disclosures, sends, payments — irreversible; prefer a fresh step-up grant
+    `rev` states how easily the action can be undone:
+    - R: read-only / trivially reversible
+    - C: reversible / compensable write
+    - I: irreversible (disclosures, sends, payments) — prefer a fresh step-up grant
     """
 
     id: str

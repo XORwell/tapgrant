@@ -77,8 +77,8 @@ def start(
 ) -> tuple[str, str, dict[str, Any]]:
     """Begin a new device authorization session.
 
-    `scope` stays RFC 8628-compatible. `effects` are the human-readable grant
-    currency shown on the approval page (AGAC Grant plane). `purpose` is
+    `scope` stays RFC 8628-compatible. `effects` are the human-readable
+    consequences shown on the approval page. `purpose` is
     ``connect`` (standing access) or ``step_up`` (one irreversible action).
 
     Returns (device_code, link_secret, public_response_dict).

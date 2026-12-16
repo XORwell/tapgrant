@@ -165,9 +165,9 @@ Policy(
 )
 ```
 
-## Effects and step-up (AGAC Grant plane)
+## Effects and step-up approval
 
-`tapgrant` models the human approval front door of an agentic grant — not plan mediation, delegation, or provenance. Pass structured **effects** so the page shows consequences instead of only an opaque `scope` string. Each effect has a reversibility rank:
+`tapgrant` focuses on human-readable approval rather than opaque `scope` strings. Pass structured **effects** so the consent page shows concrete consequences instead of raw scope names. Each effect carries a reversibility rank:
 
 | Rank | Meaning | Typical use |
 |---|---|---|
