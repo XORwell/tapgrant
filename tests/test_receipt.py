@@ -34,7 +34,7 @@ def make_session(store, *, bound: bool = True):
         if bound
         else None
     )
-    device_code, link_secret, _ = core.start(
+    device_code, _link_secret, _ = core.start(
         store,
         Policy.step_up(),
         client_id="cli_1",
