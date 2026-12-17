@@ -35,14 +35,22 @@ _Last updated: 2026-12-17_
 | P1-05 | #16 | implemented — PR #26 |
 | P1-06 | #17 | implemented — PR #26 |
 | P1-07 | #15 | partial — PR #26; opt-in HTTP lifecycle events, with cancellation, policy evaluation, and execution reporting caller-owned |
-| P2-08–10 | #18–#20 | planned |
-| M4 | #21, #22 | partial (architecture/protocol/security/deployment/migration/compatibility docs, ADRs, traceability, interactive demo scenarios in progress) |
+| P2-08–10 | #18–#20 | Helper implementations, tests, and ADRs present in the local worktree; not yet committed or published |
+| M4 docs | #21 | Documentation PR #27 is open; its base is behind #26 |
+| M4 demo/examples | #22 | Expanded scenarios are present locally; browser verification and a PR remain outstanding |
 
 **Milestone M1 (Verifiable Action Approval) is implemented** as the dependent
 PR chain #23 → #24 → #25. CI runs on those PRs previously showed
 `action_required` (workflow approval needed by a maintainer); current local
 validation is Python 214 passed, TypeScript 97 passed, and generated protocol
 files in sync. Native stack metadata was not registered.
+
+**P1 implementation** is on PR #26, based on `feat/approval-previews`.
+Its head is `20c8aa2`; GitHub currently reports it open and mergeable, with no
+checks in the returned status rollup. PR #27 (`feat/docs-demo`) targets the
+older `feat/policy-engine` commit `845e1cd`; its current mergeability is
+unknown. A history-rewriting rebase was denied earlier and must not be retried
+or bypassed.
 
 ## Technical decisions
 
@@ -51,8 +59,41 @@ files in sync. Native stack metadata was not registered.
 - Action-mismatch semantics: fail closed, approval consumed; changed action ⇒ new approval.
 - Receipts: authorization evidence only; optional HMAC-SHA256 via pluggable provider; no non-repudiation claims — see `docs/adr/0002-approval-receipts.md`.
 - Previews: verified vs declared separation, byte-identical HTML across languages, caps + truncation notes, server-side redaction — see `docs/adr/0003-approval-previews.md`.
+- Budgets: expiration blocks new execution but does not free held capacity;
+  settle after expiry for work already started, and release only when execution
+  did not occur — see `docs/adr/0009-authorization-budgets.md`.
 
-## Current working tree
+## Remaining constraints
+
+- GitHub milestone creation was permission-blocked; M1–M4 remain represented in
+  issue titles and the #10 roadmap table.
+- The docs PR's rebase/history rewrite was explicitly denied; leave its branch
+  unchanged. A dependent PR chain can be used without rewriting it.
+- Browser verification of the expanded demo is unverified because preview
+  server launch was denied. Demo build and direct engine checks passed.
+- The demo's changed-action card uses a companion core session because
+  `/oauth/device` does not accept action descriptors; those are not the same
+  session. Its multi-party and budget scenes are simulations. Receipt
+  inspection demonstrates unsigned structural verification, not a signature.
+- The MCP gate binds and executes a canonical argument snapshot and requires
+  an action-specific preview. The standard HTTP `/oauth/device` adapter still
+  does not accept action descriptors. MCP Apps are a possible presentation
+  surface only; no MCP Apps integration is implemented.
+- Built-in stores can emit expiry audit events during sweeps; custom stores
+  need the optional event-aware expiry method for the same guarantee.
+- `uv.lock` is untracked in the worktree and has been left untouched.
+
+## Next steps
+
+1. Finish integration and full validation of P2-08/09/10 (#18–#20), then
+   publish focused dependent PRs without merging.
+2. Validate and publish the expanded demo work for #22.
+3. Resolve the stale documentation PR #27 through an authorized maintainer
+   action; do not rewrite its history from this session.
+4. Re-run full Python, TypeScript, codegen, and demo checks before proposing a
+   release; request CI workflow approval for open PRs.
+
+## Docs PR #27 notes (as of its branch)
 
 - Current branch: `feat/docs-demo`, based on P1 PR #26.
 - P1-04 through P1-07 implementation is committed in PR #26; P1-07 remains partial.
@@ -61,7 +102,7 @@ files in sync. Native stack metadata was not registered.
 - `uv.lock` is untracked and not required by the current dependency manifests; it is excluded from planned commits.
 - MCP Apps may be useful for optional interactive previews in compatible hosts, but must never become the approval or execution enforcement boundary.
 
-## Latest local verification
+## Docs PR #27 local verification
 
 - Python: `/tmp/tg-venv/bin/pytest -q` → **214 passed**.
 - TypeScript: `cd ts && npm test` → **97 passed**.
@@ -69,7 +110,7 @@ files in sync. Native stack metadata was not registered.
 - `git diff --check` → **OK**.
 - Ruff was unavailable at `/tmp/tg-venv/bin/ruff`; no lint result is claimed.
 
-## Next steps
+## Docs PR #27 follow-ups
 
 1. Finish and validate the remaining M4 demo scenarios (#22), then open the docs/demo PR above #26.
 2. Continue P2 (#18, #20, #19) with the documented trust and atomicity boundaries.

@@ -9,11 +9,11 @@
 | P1-05 Agent Identity & Attribution | #16 | `tapgrant/identity.py`, `ts/src/identity.ts`, action descriptors and approval pages | `tests/test_identity.py`, `ts/test/identity.test.ts` | Implemented — PR #26 |
 | P1-06 MCP Integration | #17 | `tapgrant/mcp.py`, `ts/src/mcp.ts`, runnable examples in `examples/mcp/`, `docs/mcp.md` | `tests/test_mcp.py`, `ts/test/mcp.test.ts`, Python example smoke test | Implemented — PR #26; no SDK dependency; MCP Apps UI intentionally not included |
 | P1-07 Structured Audit Events | #15 | `tapgrant/events.py`, `ts/src/events.ts`, optional HTTP lifecycle sinks | `tests/test_events.py`, `tests/test_http_events.py`, `ts/test/events.test.ts`, `ts/test/http-events.test.ts` | Partial — PR #26; cancellation/policy events and execution reporting are caller-owned; retention/redaction is application-owned |
-| P2-08 Delegated Approval | #18 | — | — | Planned |
-| P2-09 Multi-Party Approval | #20 | — | — | Planned |
-| P2-10 Authorization Budgets | #19 | — | — | Planned |
-| M4 Documentation suite | #21 | `docs/architecture.md`, `docs/protocol.md`, `docs/security-model.md`, `docs/production-checklist.md`, `docs/migration.md`, `docs/feature-matrix.md`, ADRs, README | Manual checks; protocol doc compared to `spec/protocol.json` | In progress in current worktree |
-| M4 Demo & examples | #22 | `demo/src/scenarios.ts`, `demo/src/app.ts` | Demo build and browser smoke | In progress — several requested scenarios remain |
+| P2-08 Delegated Approval | #18 | `tapgrant/delegation.py`, `ts/src/delegation.ts`, package exports | `tests/test_delegation.py`, `ts/test/delegation.test.ts` | Implemented locally; not yet published |
+| P2-09 Multi-Party Approval | #20 | `tapgrant/quorum.py`, `ts/src/quorum.ts`, package exports | `tests/test_quorum.py`, `ts/test/quorum.test.ts` | Implemented locally; not yet published |
+| P2-10 Authorization Budgets | #19 | `tapgrant/budget.py`, `ts/src/budget.ts`, package exports | `tests/test_budget.py`, `ts/test/budget.test.ts` | Implemented locally; not yet published |
+| M4 Documentation suite | #21 | `docs/architecture.md`, `docs/protocol.md`, `docs/security-model.md`, `docs/production-checklist.md`, `docs/migration.md`, `docs/feature-matrix.md`, ADRs, README | Manual checks; protocol doc compared to `spec/protocol.json` | Open PR #27, base behind #26 |
+| M4 Demo & examples | #22 | `demo/src/engine.ts`, `demo/src/scenarios.ts`, `demo/src/app.ts` | Demo build and direct engine checks; browser check outstanding | Implemented locally; not yet published |
 
 ## M4 documentation progress
 
@@ -74,3 +74,30 @@
 | P1-06 tool arguments are consumed against the same action immediately before execution | `test_approved_tool_consumes_bound_action_before_call`, `test_changed_arguments_after_approval_fail_closed`, and TS equivalents |
 | P1-07 versioned event types and secret-safe allowlists | lifecycle taxonomy, schema validation, JSONL/callback and sink-failure tests in `tests/test_events.py` and `ts/test/events.test.ts` |
 | P1-07 HTTP-observable lifecycle emission and correlation | `tests/test_http_events.py`, `ts/test/http-events.test.ts`; cancellation and policy events remain caller-emitted, execution reporting is application-reported |
+
+## P2-08 acceptance criteria → verification
+
+| Criterion | Verification |
+|---|---|
+| Root grants fit supplied authority; child grants cannot expand scope or expiry | `test_root_must_fit_existing_authority_and_rejects_wildcards`, `test_child_delegation_is_narrower_and_inherits_revocation` (Python/TS) |
+| Actual approver attribution and delegation-chain revocation | `test_authorizes_with_actual_approver_attribution`, `test_revocation_callback_failure_and_boolean_type_confusion_fail_closed` (Python/TS) |
+| Expiry, depth, malformed scope, and amount/currency boundaries fail closed | `test_validation_fails_closed_at_boundaries`, `test_depth_and_expiry_cannot_be_extended`, `test_money_attributes_reject_negative_amounts_and_malformed_currency` (Python/TS) |
+| Identity and durable grant storage remain application-owned | ADR-0007 and `docs/authorization-extensions.md` |
+
+## P2-09 acceptance criteria → verification
+
+| Criterion | Verification |
+|---|---|
+| Partial approvals remain pending; threshold approval and denial terminal | `test_partial_votes_remain_pending_until_threshold`, `test_immediate_denial_is_terminal_even_after_partial_approval` (Python); matching quorum tests (TS) |
+| Distinct approvers, separation of duties, deadline, and cancellation | `test_enforces_distinct_voters_separation_and_initiator_cancellation`, expiry-boundary tests (Python/TS) |
+| Concurrent voting and distributed storage consistency boundary | `test_concurrent_votes_cannot_overcount_or_approve_early` (Python), synchronous-isolate test (TS), ADR-0008 |
+| Quorum does not execute or consume an action | ADR-0008 and `docs/authorization-extensions.md` |
+
+## P2-10 acceptance criteria → verification
+
+| Criterion | Verification |
+|---|---|
+| Integer units, explicit currency, period limits, and atomic reservations | `test_integer_units_currency_and_safe_boundaries`, `test_concurrent_reservations_never_exceed_period_limit` (Python/TS) |
+| Idempotent settlement/release, revocation, and failure-closed accounting | settlement/release, revocation, and ledger-failure tests in `test_budget.py` and `budget.test.ts` |
+| Expiry prevents execution but does not silently free capacity | `test_expiry_disables_execution_but_capacity_stays_held_until_accounted` (Python), matching expiry test (TS) |
+| No floating-point money; distributed consistency and external-execution limits documented | ADR-0009 and `docs/authorization-extensions.md` |
