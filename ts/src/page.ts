@@ -12,6 +12,22 @@ import {
   type Effect,
   type PageDetails,
 } from "./models.ts";
+import { PreviewError, previewFromDict, renderPreviewHtml } from "./preview.ts";
+
+function renderPreviewBlock(session: DeviceSession): string {
+  const raw = session.meta["preview"];
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return "";
+  }
+  try {
+    return renderPreviewHtml(previewFromDict(raw), escapeHtml);
+  } catch (error) {
+    if (error instanceof PreviewError) {
+      return "";
+    }
+    throw error;
+  }
+}
 
 /**
  * Escape HTML special characters for safe interpolation in text and attributes.
@@ -101,6 +117,7 @@ export function renderApprovalPage(details: PageDetails): string {
   }
 
   const pageTitle = purpose === "step_up" ? title : "Zugriff erlauben";
+  const previewBlock = renderPreviewBlock(session);
 
   return `<!doctype html>
 <html lang="de">
@@ -123,12 +140,24 @@ button.yes { background: #1d6b3a; color: #fff; border-color: #1d6b3a; }
 .rank-C { background: #e0e7ff; color: #312e81; }
 .rank-I { background: #ffedd5; color: #9a3412; }
 input { font: inherit; }
+.preview { border: 1px solid #ddd; border-radius: .5rem; padding: .7rem .9rem; margin: .5rem 0; }
+.preview h2 { font-size: 1.05rem; margin: .2rem 0 .6rem; }
+.preview .diff { border-collapse: collapse; width: 100%; font-size: .95rem; }
+.preview .diff td, .preview .diff th { border: 1px solid #eee; padding: .3rem .5rem; text-align: left; vertical-align: top; }
+.badge { display: inline-block; font-size: .75rem; font-weight: 700; border-radius: .3rem; padding: .1rem .4rem; }
+.badge-added { background: #e3efe6; color: #14532d; }
+.badge-modified { background: #e0e7ff; color: #312e81; }
+.badge-removed { background: #fee2e2; color: #991b1b; }
+.preview .disclosure { color: #9a3412; }
+.preview .truncated { color: #555; font-size: .9rem; font-style: italic; }
+.preview .declared { margin-top: .5rem; }
 </style>
 </head>
 <body>
 <h1>${title}</h1>
 ${greeting}
 ${lead}
+${previewBlock}
 ${codeBlock}
 ${bodyEffects}
 <p>Nur bestätigen, wenn du das gerade selbst gestartet hast.</p>

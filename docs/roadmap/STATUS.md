@@ -29,8 +29,8 @@ _Last updated: 2026-12-17_
 | ID | Issue | Status |
 |----|-------|--------|
 | P0-01 | #11 | Implemented — PR #23 (`feat/action-binding`) |
-| P0-02 | #12 | planned |
-| P0-03 | #13 | Implemented — PR stacked on #23 (`feat/approval-receipts`) |
+| P0-02 | #12 | Implemented — PR stacked on receipts (`feat/approval-previews`) |
+| P0-03 | #13 | Implemented — PR #24 (`feat/approval-receipts`, stacked on #23) |
 | P1-04–07 | #14–#17 | planned |
 | P2-08–10 | #18–#20 | planned |
 | M4 | #21, #22 | partial (ADR-0001, traceability, this doc) |

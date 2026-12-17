@@ -30,6 +30,11 @@ import {
   digestsMatch,
   type ActionDescriptor,
 } from "./action.ts";
+import {
+  checkPreviewBinding,
+  previewToDict,
+  type ApprovalPreview,
+} from "./preview.ts";
 
 const textEncoder = new TextEncoder();
 
@@ -165,6 +170,7 @@ export interface StartDeviceOptions {
   purpose?: GrantPurpose;
   summary?: string;
   action?: ActionDescriptor;
+  preview?: ApprovalPreview;
 }
 
 /**
@@ -217,6 +223,13 @@ export async function startDevice(
   if (options.action) {
     meta["action"] = descriptorToDict(options.action);
     meta["action_digest"] = await descriptorDigest(options.action);
+  }
+  if (options.preview) {
+    checkPreviewBinding(
+      options.preview,
+      typeof meta["action_digest"] === "string" ? meta["action_digest"] : null,
+    );
+    meta["preview"] = previewToDict(options.preview);
   }
 
   const session: DeviceSession = {

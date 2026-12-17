@@ -84,6 +84,28 @@ export {
   type SigningProvider,
 } from "./receipt.ts";
 export {
+  MAX_ATTACHMENTS,
+  MAX_CHANGES,
+  MAX_CONSEQUENCES,
+  MAX_DECLARED,
+  MAX_STRING,
+  PREVIEW_VERSION,
+  PreviewError,
+  REDACTED,
+  attachmentFromDict,
+  checkPreviewBinding,
+  fieldChangeFromDict,
+  formatAmount,
+  previewFromDict,
+  previewToDict,
+  redactPreview,
+  renderPreviewHtml,
+  type ApprovalPreview,
+  type Attachment,
+  type ChangeKind,
+  type FieldChange,
+} from "./preview.ts";
+export {
   escapeHtml,
   renderApprovalPage,
   renderApprovedPage,
