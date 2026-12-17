@@ -22,18 +22,18 @@ VERIFICATION_URI = "https://example.com/connect"
 
 
 def make_action(**overrides) -> ActionDescriptor:
-    base = dict(
-        action_id="act_1",
-        action_type="email",
-        operation="send",
-        client_id="cli_1",
-        resource="https://example.com/api",
-        target="user@example.com",
-        parameters={"subject": "Hello", "amount_minor": 5000, "currency": "EUR"},
-        effects=["send"],
-        created_at=1000,
-        expires_at=5000,
-    )
+    base = {
+        "action_id": "act_1",
+        "action_type": "email",
+        "operation": "send",
+        "client_id": "cli_1",
+        "resource": "https://example.com/api",
+        "target": "user@example.com",
+        "parameters": {"subject": "Hello", "amount_minor": 5000, "currency": "EUR"},
+        "effects": ["send"],
+        "created_at": 1000,
+        "expires_at": 5000,
+    }
     base.update(overrides)
     return ActionDescriptor(**base)
 
