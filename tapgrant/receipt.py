@@ -23,7 +23,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from .action import canonicalize, digests_match
+from .action import canonicalize
 from .models import DeviceSession
 
 RECEIPT_VERSION = 1
