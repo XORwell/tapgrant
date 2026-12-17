@@ -36,7 +36,7 @@ function rewriteSpecifiers(jsCode, mapSpecifier) {
 
 function compileTsFile(srcPath, outPath, mapSpecifier) {
   const raw = readFileSync(srcPath, "utf8");
-  const stripped = stripTypeScriptTypes(raw, { mode: "transform" });
+  const stripped = stripTypeScriptTypes(raw, { mode: "strip" });
   const rewritten = rewriteSpecifiers(stripped, mapSpecifier);
   mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, rewritten, "utf8");
