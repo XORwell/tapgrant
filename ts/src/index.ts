@@ -164,3 +164,36 @@ export {
   type RenderPageFn,
   type TapGrantOptions,
 } from "./http.ts";
+export {
+  AuthorizationBudget,
+  BudgetError,
+  InMemoryBudgetLedger,
+  MAX_SAFE_UNITS,
+  type BudgetDecision,
+  type BudgetLedger,
+  type BudgetOutcome,
+  type BudgetRecord,
+  type LedgerStatus,
+  type Reservation,
+  type AuthorizationBudgetOptions,
+} from "./budget.ts";
+export {
+  createDelegation,
+  validateDelegation,
+  type Delegation,
+  type DelegationScopeInput,
+  type DelegationResult,
+} from "./delegation.ts";
+export {
+  MemoryQuorumStore,
+  QuorumError,
+  QuorumNotFoundError,
+  QuorumStoreFullError,
+  cancelQuorum,
+  castVote,
+  createQuorum,
+  getQuorum,
+  type Quorum,
+  type QuorumStatus,
+  type QuorumStore,
+} from "./quorum.ts";

@@ -1,8 +1,46 @@
 """tapgrant - OAuth 2.0 Device Authorization Grant with bound links."""
 
 from . import guide, proxy, qr
-from .action import ActionBindingError, ActionDescriptor, action_digest, canonicalize, payload_sha256
-from .core import approve, consume, deny, get_seated, make_user_code, open_link, poll, start, verify_action
+from .action import (
+    ActionBindingError,
+    ActionDescriptor,
+    action_digest,
+    canonicalize,
+    payload_sha256,
+)
+from .budget import (
+    AuthorizationBudget,
+    BudgetDecision,
+    BudgetError,
+    BudgetRecord,
+    InMemoryBudgetLedger,
+    Reservation,
+)
+from .core import (
+    approve,
+    consume,
+    deny,
+    get_seated,
+    make_user_code,
+    open_link,
+    poll,
+    start,
+    verify_action,
+)
+from .delegation import (
+    Delegation,
+    DelegationResult,
+    create_delegation,
+    validate_delegation,
+)
+from .events import (
+    AuditEvent,
+    CallbackSink,
+    EventValidationError,
+    JsonlSink,
+    create_event,
+    emit_event,
+)
 from .http import TapGrant
 from .identity import IdentityError, IdentityMetadata
 from .models import (
@@ -19,15 +57,24 @@ from .models import (
     Policy,
     SlowDown,
 )
-from .preview import ApprovalPreview, Attachment, FieldChange, PreviewError, format_amount
 from .policy_engine import Decision, PolicyDecision, evaluate_policy
-from .events import (
-    AuditEvent,
-    CallbackSink,
-    EventValidationError,
-    JsonlSink,
-    create_event,
-    emit_event,
+from .preview import (
+    ApprovalPreview,
+    Attachment,
+    FieldChange,
+    PreviewError,
+    format_amount,
+)
+from .quorum import (
+    MemoryQuorumStore,
+    Quorum,
+    QuorumError,
+    QuorumNotFoundError,
+    QuorumStoreFullError,
+    cancel_quorum,
+    cast_vote,
+    create_quorum,
+    get_quorum,
 )
 from .receipt import (
     HmacSha256Provider,
@@ -45,15 +92,23 @@ __all__ = [
     "ActionBindingError",
     "ActionDescriptor",
     "ActionMismatch",
+    "ApprovalPreview",
     "Approved",
     "AtomicDeviceStore",
-    "AuditEvent",
     "Attachment",
+    "AuditEvent",
+    "AuthorizationBudget",
+    "BudgetDecision",
+    "BudgetError",
+    "BudgetRecord",
+    "CallbackSink",
+    "Decision",
+    "Delegation",
+    "DelegationResult",
     "Denied",
     "DeviceSession",
     "DeviceState",
     "DeviceStore",
-    "Decision",
     "Effect",
     "EventValidationError",
     "Expired",
@@ -61,31 +116,41 @@ __all__ = [
     "HmacSha256Provider",
     "IdentityError",
     "IdentityMetadata",
+    "InMemoryBudgetLedger",
     "InvalidGrant",
+    "JsonlSink",
+    "MemoryQuorumStore",
     "MemoryStore",
     "Pending",
     "Policy",
     "PolicyDecision",
-    "ApprovalPreview",
     "PreviewError",
+    "Quorum",
+    "QuorumError",
+    "QuorumNotFoundError",
+    "QuorumStoreFullError",
     "Receipt",
     "ReceiptError",
+    "Reservation",
     "SQLiteStore",
     "SlowDown",
     "StoreFullError",
     "TapGrant",
-    "CallbackSink",
-    "JsonlSink",
     "action_digest",
     "approve",
     "approver_reference_for",
+    "cancel_quorum",
     "canonicalize",
+    "cast_vote",
     "consume",
+    "create_delegation",
     "create_event",
+    "create_quorum",
     "deny",
     "emit_event",
     "evaluate_policy",
     "format_amount",
+    "get_quorum",
     "get_seated",
     "guide",
     "issue_receipt",
@@ -96,6 +161,7 @@ __all__ = [
     "proxy",
     "qr",
     "start",
+    "validate_delegation",
     "verify_action",
     "verify_receipt",
 ]

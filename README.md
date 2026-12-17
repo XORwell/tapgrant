@@ -725,6 +725,17 @@ Reference preview payloads for the five canonical scenarios:
 
 See [`docs/adr/0003-approval-previews.md`](docs/adr/0003-approval-previews.md).
 
+## Optional governance helpers
+
+Python and TypeScript also include opt-in helpers for delegated approval,
+N-of-M quorum decisions, and integer-unit authorization budgets. They remain
+application-owned extensions: authenticate identities, persist state
+atomically where needed, and consume the bound TapGrant action before
+execution. See the [authorization extensions guide](docs/authorization-extensions.md)
+and ADRs [0007](docs/adr/0007-delegated-approval.md),
+[0008](docs/adr/0008-multi-party-approval.md), and
+[0009](docs/adr/0009-authorization-budgets.md).
+
 ## Endpoints
 
 | Method | Path | Purpose |
