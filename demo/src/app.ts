@@ -419,19 +419,9 @@ function initSplitScreenDemo(): void {
       if (!msg || typeof msg !== "object") return;
 
       if (msg.type === "PHONE_OPEN_LINK") {
-        if (!engine.active || engine.active.sid !== msg.sid) {
-          postBridge({
-            type: "HOST_OPEN_RESULT",
-            reqId: msg.reqId,
-            sid: msg.sid,
-            result: {
-              kind: "gone",
-              status: 410,
-              reason: "410 Gone — This session is no longer active in the host tab.",
-            },
-          });
-          return;
-        }
+        // Only the host tab that owns this sid should answer; stale/other tabs stay silent so
+        // the real owner tab replies (or the phone tab falls back cleanly to standalone preview).
+        if (!engine.active || engine.active.sid !== msg.sid) return;
         const result = await engine.openPhoneLink(msg.linkSecret, {
           loggedIn: msg.loggedIn && !engine.loginGateEnabled,
           source: "remote_tab",
@@ -1136,7 +1126,7 @@ function initRemotePhoneTab(params: URLSearchParams): void {
       sid,
       linkSecret,
       loggedIn: true,
-    });
+    }, 550);
 
     if (reply && reply.type === "HOST_OPEN_RESULT") {
       syncBadge.textContent = "🔗 Live BroadcastChannel Sync";
