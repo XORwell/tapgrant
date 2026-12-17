@@ -28,6 +28,8 @@ export interface DeviceStore {
   update(session: DeviceSession): MaybePromise<boolean | void>;
   delete(session: DeviceSession): MaybePromise<boolean | void>;
   expireOld(now: number): MaybePromise<void>;
+  /** Optional event-aware sweep; returned sessions have already been removed. */
+  expireOldWithSessions?(now: number): MaybePromise<DeviceSession[]>;
 
   /** Optional atomic link consumption (recommended for concurrent stores). */
   consumeLink?(
@@ -259,12 +261,19 @@ export class MemoryStore implements DeviceStore {
   }
 
   expireOld(now: number): void {
+    this.expireOldWithSessions(now);
+  }
+
+  expireOldWithSessions(now: number): DeviceSession[] {
+    const expired: DeviceSession[] = [];
     for (const session of this.sessions.values()) {
       if (session.until <= now) {
+        expired.push(cloneSession(session));
         this.sessions.delete(session.deviceHash);
         this.deindex(session);
       }
     }
+    return expired;
   }
 
   count(): number {

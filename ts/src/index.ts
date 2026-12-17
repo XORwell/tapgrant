@@ -114,6 +114,43 @@ export {
   renderOpenLinkPage,
 } from "./page.ts";
 export {
+  IdentityError,
+  identityFromDict,
+  identityToDict,
+  type IdentityAssurance,
+  type IdentityMetadata,
+} from "./identity.ts";
+export {
+  evaluatePolicy,
+  type Decision as PolicyDecision,
+  type Policy as AuthorizationPolicy,
+  type PolicyRule,
+  type PolicyResult,
+} from "./policyEngine.ts";
+export {
+  AUDIT_EVENT_SCHEMA_VERSION,
+  EventValidationError,
+  createAuditEvent,
+  createCallbackSink,
+  createJsonlSink,
+  emitAuditEvent,
+  type ApplicationEventType,
+  type AuditEvent,
+  type AuditEventCategory,
+  type AuditEventType,
+  type EventSink,
+} from "./events.ts";
+export {
+  MCPApprovalError,
+  MCPApprovalGate,
+  requiresApproval,
+  type MCPApprovalRequest,
+  type MCPApprovalStatus,
+  type MCPApprovalGateOptions,
+  type MCPRank,
+  type MCPPreviewFactory,
+} from "./mcp.ts";
+export {
   CODE_FAILURE_WINDOW_S,
   EXPIRE_SWEEP_INTERVAL_S,
   MAX_CLIENT_ID_LEN,

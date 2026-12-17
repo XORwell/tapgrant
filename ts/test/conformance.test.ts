@@ -15,9 +15,13 @@ import {
   TapGrant,
   USER_CODE,
   Policy,
+  actionDigest,
   approve,
+  canonicalizeDescriptor,
   constantTimeEqual,
   deny,
+  descriptorDigest,
+  descriptorFromDict,
   findByCode,
   getSeated,
   normalizeUserCode,
@@ -187,6 +191,20 @@ describe("conformance: normalization_vectors", () => {
       for (const raw of vector.inputs) {
         assert.equal(normalizeUserCode(raw), vector.expected, `input=${JSON.stringify(raw)}`);
       }
+    }
+  });
+});
+
+describe("conformance: action_vectors", () => {
+  it("canonicalizes and digests action descriptors byte-identically to Python", async () => {
+    assert.ok(conformance.action_vectors.length >= 1);
+    for (const vector of conformance.action_vectors) {
+      const descriptor = descriptorFromDict(vector.descriptor);
+      assert.equal(canonicalizeDescriptor(descriptor), vector.canonical);
+      assert.equal(await actionDigest(vector.canonical), vector.digest);
+      assert.equal(await descriptorDigest(descriptor), vector.digest);
+      const reparsed = descriptorFromDict(JSON.parse(vector.canonical));
+      assert.equal(await descriptorDigest(reparsed), vector.digest);
     }
   });
 });

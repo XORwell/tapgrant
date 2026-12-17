@@ -9,6 +9,7 @@
 
 import { ACTION_DESCRIPTOR } from "./spec.ts";
 import { constantTimeEqual, sha256Hex } from "./core.ts";
+import { identityFromDict, identityToDict, type IdentityMetadata } from "./identity.ts";
 
 export const ACTION_DESCRIPTOR_VERSION = ACTION_DESCRIPTOR.version;
 
@@ -27,6 +28,7 @@ export interface ActionDescriptor {
   client_id: string;
   resource: string;
   agent_id?: string;
+  identity?: IdentityMetadata;
   target?: string;
   parameters?: Record<string, unknown>;
   payload_digest?: string;
@@ -125,7 +127,7 @@ export async function actionDigest(canonical: string): Promise<string> {
 
 const REQUIRED = ACTION_DESCRIPTOR.required_fields as readonly string[];
 const OPTIONAL = ACTION_DESCRIPTOR.optional_fields as readonly string[];
-const KNOWN = new Set(["version", "parameters", "effects", "created_at", ...REQUIRED, ...OPTIONAL]);
+const KNOWN = new Set(["version", "parameters", "effects", "created_at", "identity", ...REQUIRED, ...OPTIONAL]);
 
 /** Validate a raw object and return a normalized descriptor. */
 export function descriptorFromDict(data: unknown): Required<Omit<ActionDescriptor, "agent_id" | "target" | "payload_digest" | "expires_at">> &
@@ -174,6 +176,9 @@ export function descriptorFromDict(data: unknown): Required<Omit<ActionDescripto
     created_at: createdAt as number,
   };
   if (obj["agent_id"] !== undefined && obj["agent_id"] !== null) descriptor.agent_id = String(obj["agent_id"]);
+  if (obj["identity"] !== undefined && obj["identity"] !== null) {
+    descriptor.identity = identityFromDict(obj["identity"]);
+  }
   if (obj["target"] !== undefined && obj["target"] !== null) descriptor.target = String(obj["target"]);
   if (obj["payload_digest"] !== undefined && obj["payload_digest"] !== null) {
     descriptor.payload_digest = String(obj["payload_digest"]);
@@ -197,6 +202,7 @@ export function descriptorToDict(d: ActionDescriptor): Record<string, unknown> {
     created_at: d.created_at ?? 0,
   };
   if (d.agent_id !== undefined) data["agent_id"] = d.agent_id;
+  if (d.identity !== undefined) data["identity"] = identityToDict(d.identity);
   if (d.target !== undefined) data["target"] = d.target;
   if (d.payload_digest !== undefined) data["payload_digest"] = d.payload_digest;
   if (d.expires_at !== undefined) data["expires_at"] = d.expires_at;

@@ -73,6 +73,28 @@
       },
       "canonical": "{\"action_id\":\"act_02\",\"action_type\":\"payment\",\"client_id\":\"cli_2\",\"created_at\":1700000000,\"effects\":[],\"operation\":\"transfer\",\"parameters\":{\"amount_minor\":5000,\"currency\":\"EUR\",\"nested\":{\"a\":[true,null],\"b\":1},\"unicode\":\"héllo ✓\"},\"resource\":\"https://bank.example/api\",\"version\":1}",
       "digest": "4151c7a762518e3b5995338ba8b7ed7c9d8d7b3f3451bfce0c82798ffd5d993d"
+    },
+    {
+      "descriptor": {
+        "version": 1,
+        "action_id": "act_identity",
+        "action_type": "email",
+        "operation": "send",
+        "client_id": "cli_identity",
+        "resource": "https://example.com/mail",
+        "agent_id": "agent-identity",
+        "identity": {
+          "agent_id": "agent-identity",
+          "agent_name": "Review Agent",
+          "agent_version": "1.2.3",
+          "agent_provider": "Example AI",
+          "identity_assurance": "authenticated"
+        },
+        "target": "user@example.com",
+        "created_at": 1700000100
+      },
+      "canonical": "{\"action_id\":\"act_identity\",\"action_type\":\"email\",\"agent_id\":\"agent-identity\",\"client_id\":\"cli_identity\",\"created_at\":1700000100,\"effects\":[],\"identity\":{\"agent_id\":\"agent-identity\",\"agent_name\":\"Review Agent\",\"agent_provider\":\"Example AI\",\"agent_version\":\"1.2.3\",\"identity_assurance\":\"authenticated\"},\"operation\":\"send\",\"parameters\":{},\"resource\":\"https://example.com/mail\",\"target\":\"user@example.com\",\"version\":1}",
+      "digest": "be2f62324012e03dc5fcc136ee63de6ab0f2d762b0c2f509519c654c9bafcc65"
     }
   ],
   "scenarios": [

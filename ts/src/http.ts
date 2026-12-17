@@ -35,8 +35,15 @@ import {
   openLink,
   poll,
   recordSessionCodeFailure,
+  sha256Hex,
   startDevice,
 } from "./core.ts";
+import {
+  createAuditEvent,
+  emitAuditEvent,
+  type AuditEventType,
+  type EventSink,
+} from "./events.ts";
 import {
   renderApprovalPage,
   renderApprovedPage,
@@ -100,6 +107,8 @@ export interface TapGrantOptions {
   maxCodeAttempts?: number;
   loginUrl?: string;
   now?: () => number;
+  /** Sink errors propagate; already-persisted authorization state is not rolled back. */
+  eventSink?: EventSink;
 }
 
 interface ParsedBody {
@@ -215,6 +224,7 @@ export class TapGrant {
   readonly cookieSecure: boolean;
   readonly maxCodeAttempts: number;
   readonly loginUrl: string | undefined;
+  readonly eventSink: EventSink | undefined;
   private readonly nowFn: () => number;
 
   private readonly inFlight = new Set<string>();
@@ -242,7 +252,47 @@ export class TapGrant {
     this.cookieSecure = options.cookieSecure ?? true;
     this.maxCodeAttempts = Math.max(1, options.maxCodeAttempts ?? DEFAULTS.max_code_attempts);
     this.loginUrl = options.loginUrl || undefined;
+    this.eventSink = options.eventSink;
     this.nowFn = options.now ?? currentTimestamp;
+  }
+
+  private async correlationId(session: DeviceSession, persist = true): Promise<string> {
+    const saved = session.meta["correlation_id"];
+    if (typeof saved === "string") {
+      return saved;
+    }
+    const correlationId = crypto.randomUUID();
+    session.meta["correlation_id"] = correlationId;
+    if (persist) {
+      const updated = await this.store.update(session);
+      if (updated === false) {
+        throw new Error("could not persist audit correlation id");
+      }
+    }
+    return correlationId;
+  }
+
+  private eventAttributes(session: DeviceSession): Record<string, string> {
+    const digest = session.meta["action_digest"];
+    return typeof digest === "string" ? { action_digest: digest } : {};
+  }
+
+  private async emit(
+    eventType: AuditEventType,
+    session: DeviceSession,
+    attributes: Record<string, string | number> = {},
+    persistCorrelation = true,
+  ): Promise<void> {
+    if (!this.eventSink) {
+      return;
+    }
+    await emitAuditEvent(
+      createAuditEvent(eventType, {
+        correlationId: await this.correlationId(session, persistCorrelation),
+        attributes,
+      }),
+      this.eventSink,
+    );
   }
 
   private now(): number {
@@ -335,11 +385,25 @@ export class TapGrant {
   }
 
   private async maybeExpire(nowTs: number): Promise<void> {
-    if (nowTs - this.lastExpireAt < EXPIRE_SWEEP_INTERVAL_S) {
+    if (!this.eventSink && nowTs - this.lastExpireAt < EXPIRE_SWEEP_INTERVAL_S) {
       return;
     }
     this.lastExpireAt = nowTs;
-    await this.store.expireOld(nowTs);
+    if (this.eventSink && this.store.expireOldWithSessions) {
+      const expired = await this.store.expireOldWithSessions(nowTs);
+      for (const session of expired) {
+        if (session.state !== DeviceState.DENIED) {
+          await this.emit(
+            "approval_expired",
+            session,
+            this.eventAttributes(session),
+            false,
+          );
+        }
+      }
+    } else {
+      await this.store.expireOld(nowTs);
+    }
   }
 
   private isPersonCodeLocked(personId: string, nowTs: number): boolean {
@@ -463,8 +527,9 @@ export class TapGrant {
     const nowTs = this.now();
     await this.maybeExpire(nowTs);
 
+    let issued: Awaited<ReturnType<typeof startDevice>>;
     try {
-      const issued = await startDevice(this.store, this.policy, {
+      issued = await startDevice(this.store, this.policy, {
         clientId,
         scope,
         resource,
@@ -474,13 +539,17 @@ export class TapGrant {
         summary,
         effects,
       });
-      return this.jsonResponse(issued.response as unknown as Record<string, unknown>, 200);
     } catch (err) {
       if (err instanceof StoreFullError) {
         return this.jsonError("slow_down", "too many active device sessions");
       }
       throw err;
     }
+    if (this.eventSink) {
+      await this.emit("session_created", issued.session, { purpose });
+      await this.emit("approval_requested", issued.session, { purpose });
+    }
+    return this.jsonResponse(issued.response as unknown as Record<string, unknown>, 200);
   }
 
   private buildLoginRedirectLocation(): string {
@@ -583,6 +652,7 @@ export class TapGrant {
       codeMode: this.policy.codeMode,
       formAction: this.connectPath,
     });
+    await this.emit("approval_viewed", session);
     return this.htmlResponse(html, 200);
   }
 
@@ -658,6 +728,14 @@ export class TapGrant {
             nowTs,
           );
           if (locked) {
+            const deniedSession = await this.store.getByDeviceHash(session.deviceHash);
+            if (deniedSession?.state === DeviceState.DENIED) {
+              await this.emit(
+                "approval_denied",
+                deniedSession,
+                this.eventAttributes(deniedSession),
+              );
+            }
             return this.plainResponse("too many failed user code attempts", 429, {
               "Set-Cookie": this.formatCookie(""),
             });
@@ -681,6 +759,7 @@ export class TapGrant {
             "Set-Cookie": this.formatCookie(""),
           });
         }
+        await this.emit("approval_denied", session, this.eventAttributes(session));
         return this.htmlResponse(renderDeniedPage(), 200, {
           "Set-Cookie": this.formatCookie(""),
         });
@@ -711,6 +790,7 @@ export class TapGrant {
         });
       }
 
+      await this.emit("approval_granted", current, this.eventAttributes(current));
       return this.htmlResponse(renderApprovedPage(current), 200, {
         "Set-Cookie": this.formatCookie(""),
       });
@@ -734,7 +814,35 @@ export class TapGrant {
       return this.jsonError("invalid_request", "device_code and client_id are required");
     }
 
+    let auditSession: DeviceSession | null = null;
+    if (this.eventSink) {
+      const candidate = await this.store.getByDeviceHash(await sha256Hex(deviceCode));
+      if (candidate && constantTimeEqual(candidate.clientId, clientId)) {
+        await this.correlationId(candidate);
+        auditSession = candidate;
+      }
+    }
+
     const result = await poll(this.store, deviceCode, clientId, this.now());
+    if (auditSession) {
+      if (result.status === "approved") {
+        await this.emit("authorization_consumed", auditSession, {
+          result: "consumed",
+          ...this.eventAttributes(auditSession),
+        });
+      } else if (result.status === "expired") {
+        await this.emit("approval_expired", auditSession, this.eventAttributes(auditSession));
+        await this.emit("authorization_consumed", auditSession, {
+          result: "rejected",
+          ...this.eventAttributes(auditSession),
+        });
+      } else if (result.status === "denied") {
+        await this.emit("authorization_consumed", auditSession, {
+          result: "rejected",
+          ...this.eventAttributes(auditSession),
+        });
+      }
+    }
     switch (result.status) {
       case "approved":
         return this.jsonResponse(

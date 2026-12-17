@@ -35,6 +35,7 @@ export const ACTION_DESCRIPTOR = {
   ],
   "optional_fields": [
     "agent_id",
+    "identity",
     "target",
     "payload_digest",
     "expires_at"

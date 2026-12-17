@@ -162,11 +162,15 @@ class MemoryStore:
             return True
 
     def expire_old(self, now: int) -> None:
+        self.expire_old_with_sessions(now)
+
+    def expire_old_with_sessions(self, now: int) -> list[DeviceSession]:
         with self._lock:
             expired = [s for s in self._sessions.values() if s.until <= now]
             for session in expired:
                 self._sessions.pop(session.device_hash, None)
                 self._deindex(session)
+            return [_clone(session) for session in expired]
 
     def count(self) -> int:
         with self._lock:

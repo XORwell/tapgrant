@@ -19,7 +19,16 @@ from .core import (
     start,
     verify_action,
 )
+from .events import (
+    AuditEvent,
+    CallbackSink,
+    EventValidationError,
+    JsonlSink,
+    create_event,
+    emit_event,
+)
 from .http import TapGrant
+from .identity import IdentityError, IdentityMetadata
 from .models import (
     REV_LABELS,
     ActionMismatch,
@@ -34,6 +43,7 @@ from .models import (
     Policy,
     SlowDown,
 )
+from .policy_engine import Decision, PolicyDecision, evaluate_policy
 from .preview import (
     ApprovalPreview,
     Attachment,
@@ -61,18 +71,26 @@ __all__ = [
     "Approved",
     "AtomicDeviceStore",
     "Attachment",
+    "AuditEvent",
+    "CallbackSink",
+    "Decision",
     "Denied",
     "DeviceSession",
     "DeviceState",
     "DeviceStore",
     "Effect",
+    "EventValidationError",
     "Expired",
     "FieldChange",
     "HmacSha256Provider",
+    "IdentityError",
+    "IdentityMetadata",
     "InvalidGrant",
+    "JsonlSink",
     "MemoryStore",
     "Pending",
     "Policy",
+    "PolicyDecision",
     "PreviewError",
     "Receipt",
     "ReceiptError",
@@ -85,7 +103,10 @@ __all__ = [
     "approver_reference_for",
     "canonicalize",
     "consume",
+    "create_event",
     "deny",
+    "emit_event",
+    "evaluate_policy",
     "format_amount",
     "get_seated",
     "guide",
