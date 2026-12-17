@@ -34,7 +34,13 @@ from .models import (
     Policy,
     SlowDown,
 )
-from .preview import ApprovalPreview, Attachment, FieldChange, PreviewError, format_amount
+from .preview import (
+    ApprovalPreview,
+    Attachment,
+    FieldChange,
+    PreviewError,
+    format_amount,
+)
 from .receipt import (
     HmacSha256Provider,
     Receipt,
@@ -51,6 +57,7 @@ __all__ = [
     "ActionBindingError",
     "ActionDescriptor",
     "ActionMismatch",
+    "ApprovalPreview",
     "Approved",
     "AtomicDeviceStore",
     "Attachment",
@@ -66,7 +73,6 @@ __all__ = [
     "MemoryStore",
     "Pending",
     "Policy",
-    "ApprovalPreview",
     "PreviewError",
     "Receipt",
     "ReceiptError",
