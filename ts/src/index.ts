@@ -67,6 +67,23 @@ export {
   type ActionDescriptor,
 } from "./action.ts";
 export {
+  DECISIONS,
+  HmacSha256Provider,
+  RECEIPT_VERSION,
+  ReceiptError,
+  approverReferenceFor,
+  canonicalizeReceipt,
+  issueReceipt,
+  receiptFromDict,
+  receiptToDict,
+  signReceipt,
+  verifyReceipt,
+  type Decision,
+  type IssueReceiptOptions,
+  type Receipt,
+  type SigningProvider,
+} from "./receipt.ts";
+export {
   escapeHtml,
   renderApprovalPage,
   renderApprovedPage,

@@ -676,6 +676,24 @@ result = consume(store, device_code, "cli_1", action=action)
 
 Changing the recipient, document, amount, operation or any bound parameter changes the digest, so `consume` fails closed (`ActionMismatch`) and the mutated action can never ride on the old approval. Descriptors reject floats (use integer minor units + ISO 4217 currency strings for money), and sessions started **without** an action behave exactly as before. See [`docs/adr/0001-action-binding.md`](docs/adr/0001-action-binding.md) for the authorization/execution boundary and distributed/idempotency limitations.
 
+## Approval receipts
+
+Every authorization decision can produce a portable, machine-readable **receipt** — versioned, canonically serialized (byte-identical in Python and TypeScript), optionally HMAC-SHA256 signed via a pluggable provider:
+
+```python
+from tapgrant import HmacSha256Provider, approver_reference_for, issue_receipt, verify_receipt
+
+receipt = issue_receipt(
+    result.session, "approved",  # also: "denied", "cancelled"
+    approver_reference=approver_reference_for(person_id),  # opaque, never the raw id
+    correlation_id="req-9f27",  # join your execution logs to this decision
+    provider=HmacSha256Provider(signing_key),  # optional
+)
+assert verify_receipt(receipt.to_dict(), HmacSha256Provider(verification_key))
+```
+
+Receipts bind to the exact approved action via `action_digest` (see above) and contain no tokens, secrets or raw personal data. They record **authorization decisions only** — they do not prove execution and provide no non-repudiation; see [`docs/adr/0002-approval-receipts.md`](docs/adr/0002-approval-receipts.md) for the full trust model.
+
 ## Endpoints
 
 | Method | Path | Purpose |
