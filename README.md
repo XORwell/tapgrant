@@ -60,7 +60,7 @@ The entire protocol — endpoints, error codes, HTTP status codes, security head
 
 | Mode | `Policy` | What the device shows | What the human does | Best for |
 |---|---|---|---|---|
-| **Link only** | `Policy.link_only()` | A single-use link/QR | Opens the link, signs in if needed, clicks yes | Trusted devices, assistants you control (e.g. toepfchen) |
+| **Link only** | `Policy.link_only()` | A single-use link/QR | Opens the link, signs in if needed, clicks yes | Trusted devices, assistants you control |
 | **Compare code** | `Policy.compare_code()` | A link/QR **and** a short code | Opens the link, compares the code on device and page, clicks yes | Most apps: a little friction, a lot of phishing resistance |
 | **Type-in code** | `Policy.type_in_code()` | A short code only | Opens the verification page, types the code, clicks yes | RFC 8628 compatibility, devices that cannot display a link |
 
@@ -885,7 +885,7 @@ Your app must expose these texts itself (e.g. `/llms.txt` or inside a 401 body).
 
 - `MemoryStore` — tests and demos.
 - `SQLiteStore` — production default.
-- `DeviceStore` protocol — bring your own database. See `toepfchen/src/toepfchen/tapgrant_adapter.py` for an example that reuses an existing `oauth_devices` table.
+- `DeviceStore` protocol — bring your own database (SQLite, PostgreSQL, Redis, or any existing `oauth_devices` table).
 
 ## Security
 

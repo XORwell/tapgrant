@@ -31,7 +31,7 @@ from tapgrant import (
 
 
 class LegacyDeviceStore:
-    """Minimal 7-method DeviceStore (like ToepfchenDeviceStore) returning None from update/delete."""
+    """Minimal 7-method custom DeviceStore returning None from update/delete."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
