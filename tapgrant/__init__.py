@@ -1,8 +1,24 @@
 """tapgrant - OAuth 2.0 Device Authorization Grant with bound links."""
 
 from . import guide, proxy, qr
-from .action import ActionBindingError, ActionDescriptor, action_digest, canonicalize, payload_sha256
-from .core import approve, consume, deny, get_seated, make_user_code, open_link, poll, start, verify_action
+from .action import (
+    ActionBindingError,
+    ActionDescriptor,
+    action_digest,
+    canonicalize,
+    payload_sha256,
+)
+from .core import (
+    approve,
+    consume,
+    deny,
+    get_seated,
+    make_user_code,
+    open_link,
+    poll,
+    start,
+    verify_action,
+)
 from .http import TapGrant
 from .models import (
     REV_LABELS,
