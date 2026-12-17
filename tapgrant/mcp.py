@@ -141,7 +141,7 @@ class MCPApprovalGate:
         action_id = "mcp_" + secrets.token_urlsafe(18)
         snapshot = json.loads(canonicalize(dict(arguments)))
         if not isinstance(snapshot, dict):
-            raise ValueError("MCP arguments must be a JSON object")
+            raise ValueError("MCP arguments must be a JSON object")  # noqa: TRY004 - public error type
         preview_value = preview(snapshot) if callable(preview) else preview
         if not isinstance(preview_value, ApprovalPreview):
             raise TypeError("MCP preview must be an ApprovalPreview")
