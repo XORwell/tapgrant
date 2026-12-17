@@ -29,17 +29,24 @@ _Last updated: 2026-12-17_
 | ID | Issue | Status |
 |----|-------|--------|
 | P0-01 | #11 | Implemented — PR #23 (`feat/action-binding`) |
-| P0-02 | #12 | Implemented — PR stacked on receipts (`feat/approval-previews`) |
+| P0-02 | #12 | Implemented — PR #25 (`feat/approval-previews`, stacked on #24) |
 | P0-03 | #13 | Implemented — PR #24 (`feat/approval-receipts`, stacked on #23) |
 | P1-04–07 | #14–#17 | planned |
 | P2-08–10 | #18–#20 | planned |
-| M4 | #21, #22 | partial (ADR-0001, traceability, this doc) |
+| M4 | #21, #22 | partial (ADR-0001/0002/0003, traceability, this doc) |
+
+**Milestone M1 (Verifiable Action Approval) is fully implemented** as the
+3-PR stack #23 → #24 → #25. CI runs on the PRs show `action_required`
+(workflow approval needed by a maintainer); all suites were validated
+locally: Python 181 passed, TS 38 + 35 passed, codegen in sync.
 
 ## Technical decisions
 
 - Canonicalization: RFC 8785 compatible restricted subset (no floats, no lone surrogates, safe integers only, code-point key ordering) — see `docs/adr/0001-action-binding.md`.
 - Money: integer minor units + ISO 4217 currency string; no floats.
 - Action-mismatch semantics: fail closed, approval consumed; changed action ⇒ new approval.
+- Receipts: authorization evidence only; optional HMAC-SHA256 via pluggable provider; no non-repudiation claims — see `docs/adr/0002-approval-receipts.md`.
+- Previews: verified vs declared separation, byte-identical HTML across languages, caps + truncation notes, server-side redaction — see `docs/adr/0003-approval-previews.md`.
 
 ## Known issue in working tree
 
