@@ -3,127 +3,60 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Interactive browser demo of TapGrant — 1-tap human approval for AI agents, MCP servers, and CLIs powered by real @tapgrant/core Web-Standard TypeScript.">
-  <title>tapgrant — Interactive 1-Tap Approval Demo</title>
+  <meta name="description" content="TapGrant — 1-Tap Approval for AI Agents. Interactive demo powered by real @tapgrant/core running 100% client-side in your browser.">
+  <title>TapGrant — 1-Tap Approval for AI Agents</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath d='M16 4l9 4v7c0 6-3.8 10.7-9 13-5.2-2.3-9-7-9-13V8l9-4z' fill='%2322c55e' fill-opacity='.2' stroke='%2322c55e' stroke-width='2'/%3E%3Cpath d='M12.5 16.5l2.5 2.5 5-5.5' fill='none' stroke='%234ade80' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <div id="app-root" class="page-shell">
-    <header class="topbar">
-      <div class="topbar-left">
-        <div class="brand-lockup">
+    <!-- TOP HERO (2 lines max, super crisp) -->
+    <header class="hero">
+      <div class="hero-copy">
+        <div class="hero-title-row">
           <span class="brand-shield" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 3l7 3v5.5c0 4.8-3 8.6-7 10.5-4-1.9-7-5.7-7-10.5V6l7-3z"/>
               <path d="M9.5 12.2l1.8 1.8 3.7-4"/>
             </svg>
           </span>
-          <span class="brand-name">tapgrant</span>
-          <span class="brand-pill">Live Browser Core · Zero Backend</span>
+          <h1>TapGrant — 1-Tap Approval for AI Agents</h1>
         </div>
-        <p class="topbar-tagline">
-          Real <code>@tapgrant/core</code> (Web Crypto + <code>MemoryStore</code> + RFC 8628 single-use links) running live in your browser.
+        <p class="hero-steps">
+          1. Pick what the AI agent wants to do <span class="step-arrow" aria-hidden="true">→</span> 2. Tap Allow or Deny on the phone
         </p>
       </div>
 
-      <div class="topbar-controls">
-        <label class="toggle-control" title="Simulates an unauthenticated phone: TapGrant redirects to loginUrl='/login?next={next}' while preserving the HttpOnly tapgrant_seat cookie.">
-          <input type="checkbox" id="login-gate-toggle">
-          <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
-          <span class="toggle-text">
-            <strong>App Login Gate</strong>
-            <small><code>loginUrl</code> redirect</small>
-          </span>
-        </label>
-
-        <button type="button" class="btn-subtle" id="theme-toggle">☀ Light</button>
-
+      <div class="hero-links">
         <a
-          class="btn-github"
+          class="btn-top"
           href="https://github.com/XORwell/tapgrant"
           target="_blank"
           rel="noopener"
         >GitHub ↗</a>
+        <button type="button" class="btn-top" id="theme-toggle">☀ Light</button>
       </div>
     </header>
 
-    <section class="scenarios-section" aria-label="Preset approval scenarios">
-      <div class="section-eyebrow">
-        <span>1. Trigger an AI agent action</span>
-        <span class="rank-legend">
-          <span class="legend-chip rank-R">R Reversible</span>
-          <span class="legend-chip rank-C">C Costly</span>
-          <span class="legend-chip rank-I">I Irreversible</span>
-          <span class="legend-chip rank-compare">Compare Code</span>
-        </span>
-      </div>
-      <div id="scenario-bar" class="scenario-grid"></div>
-    </section>
-
-    <main class="workspace-grid">
-      <!-- LEFT PANE: AI AGENT / TERMINAL -->
-      <section class="pane pane-agent" aria-label="Simulated AI Agent and Protocol Terminal">
-        <div class="pane-header">
-          <div class="pane-title-group">
-            <span class="pane-dot pane-dot-agent" aria-hidden="true"></span>
-            <h2>AI Agent / MCP Client</h2>
-          </div>
-          <div class="pane-status-group">
-            <span id="agent-status-badge" class="status-badge status-idle">IDLE</span>
-            <span id="agent-ttl" class="ttl-chip">—</span>
-          </div>
+    <!-- MAIN SPLIT-SCREEN (ONLY 2 clean panels, generous whitespace) -->
+    <main class="split-stage">
+      <!-- LEFT PANEL: AI AGENT -->
+      <section class="panel panel-agent" aria-label="AI Agent">
+        <div class="panel-heading">
+          <span class="heading-dot dot-agent" aria-hidden="true"></span>
+          <h2>AI Agent</h2>
         </div>
 
-        <div class="poll-progress-wrap">
-          <div class="poll-progress-track">
-            <div id="agent-poll-bar" class="poll-progress-fill"></div>
-          </div>
-          <span id="agent-poll-text" class="poll-progress-text">Initializing…</span>
-        </div>
+        <div id="action-list" class="action-list" role="group" aria-label="Choose an AI agent action"></div>
 
-        <div id="agent-summary-box" class="agent-summary-box"></div>
-
-        <div class="terminal-wrap">
-          <div class="terminal-chrome">
-            <div class="terminal-dots" aria-hidden="true">
-              <span></span><span></span><span></span>
-            </div>
-            <span class="terminal-title">Live Protocol Trace · POST /oauth/device → /oauth/connect → /oauth/token</span>
-            <button type="button" class="terminal-clear-btn" id="btn-clear-log">Clear</button>
-          </div>
-          <div id="terminal-log" class="terminal-log" role="log" aria-live="polite"></div>
-        </div>
-
-        <div class="security-toolbar" aria-label="Protocol security tests">
-          <span class="toolbar-label">Test protocol invariants:</span>
-          <button type="button" class="btn-tool" id="btn-poll-now" title="Send POST /oauth/token right now — if within interval, triggers real 429 slow_down escalation">
-            ⚡ Poll Now (slow_down)
-          </button>
-          <button type="button" class="btn-tool" id="btn-replay-link" title="Re-open the original ?c= link secret — proves single-use link burn (410 Gone)">
-            🔁 Replay Link (410)
-          </button>
-          <button type="button" class="btn-tool" id="btn-expire-now" title="Fast-forward virtual clock past TTL — triggers real 400 expired_token">
-            ⏱ Expire TTL
-          </button>
-          <button type="button" class="btn-tool" id="btn-inspect" title="Inspect live SHA-256 hashes in MemoryStore and raw renderApprovalPage() HTML">
-            🔍 Inspect Store &amp; HTML
-          </button>
-        </div>
-
-        <div id="inspector-panel" class="inspector-panel" hidden>
-          <div id="inspector-body"></div>
-        </div>
+        <div id="agent-status-card" class="agent-status-card" aria-live="polite"></div>
       </section>
 
-      <!-- RIGHT PANE: SMARTPHONE APPROVAL VIEW -->
-      <section class="pane pane-phone" aria-label="Smartphone 1-Tap Approval View">
-        <div class="pane-header">
-          <div class="pane-title-group">
-            <span class="pane-dot pane-dot-phone" aria-hidden="true"></span>
-            <h2>Human Smartphone · 1-Tap Approval</h2>
-          </div>
-          <span class="phone-hint-chip">No passwords · Uses your app's login</span>
+      <!-- RIGHT PANEL: YOUR PHONE -->
+      <section class="panel panel-phone" aria-label="Your Phone">
+        <div class="panel-heading">
+          <span class="heading-dot dot-phone" aria-hidden="true"></span>
+          <h2>Your Phone</h2>
         </div>
 
         <div class="phone-stage">
@@ -135,7 +68,7 @@
             </div>
             <div class="phone-addressbar">
               <span class="lock-icon" aria-hidden="true">🔒</span>
-              <span id="phone-url-bar">Notifications · Camera QR</span>
+              <span id="phone-url-bar">billing.example</span>
             </div>
             <div id="phone-screen" class="phone-screen"></div>
             <div class="phone-homebar" aria-hidden="true"></div>
@@ -144,13 +77,87 @@
       </section>
     </main>
 
+    <!-- COLLAPSIBLE DEVELOPER TOOLS (CLOSED by default) -->
+    <details id="dev-tools" class="dev-accordion">
+      <summary class="dev-summary">
+        <span class="dev-summary-left">
+          <span class="dev-chevron" aria-hidden="true">▸</span>
+          <span>Under the hood (Protocol &amp; Developer Tools)</span>
+        </span>
+        <span id="dev-event-count" class="dev-count-pill">0 events</span>
+      </summary>
+
+      <div class="dev-body">
+        <!-- Protocol Test Buttons -->
+        <div class="dev-tests-bar">
+          <div class="dev-tests-buttons">
+            <button type="button" class="btn-dev" id="btn-replay-link">
+              Test 410 Link Replay
+            </button>
+            <button type="button" class="btn-dev" id="btn-slow-down">
+              Test 429 Slow Down
+            </button>
+            <button type="button" class="btn-dev" id="btn-login-redirect">
+              Test App Login Redirect
+            </button>
+            <button type="button" class="btn-dev" id="btn-expire-now">
+              Expire Now
+            </button>
+          </div>
+          <div id="dev-test-feedback" class="dev-test-feedback" hidden></div>
+        </div>
+
+        <div class="dev-grid">
+          <!-- Live HTTP / JSON-RPC Protocol Log -->
+          <div class="dev-card dev-card-log">
+            <div class="dev-card-head">
+              <h3>Live HTTP / JSON-RPC Protocol Log</h3>
+              <button type="button" class="btn-dev-mini" id="btn-clear-log">Clear</button>
+            </div>
+            <div id="protocol-log" class="protocol-log" role="log" aria-live="polite"></div>
+          </div>
+
+          <!-- Right column: 2nd Tab + QR & MemoryStore Inspector -->
+          <div class="dev-side-stack">
+            <div class="dev-card">
+              <div class="dev-card-head">
+                <h3>2nd Tab Sync (BroadcastChannel) &amp; QR Code</h3>
+              </div>
+              <div class="sync-card-body">
+                <div id="dev-qr-frame" class="dev-qr-frame" aria-label="QR code for 2nd tab phone link"></div>
+                <div class="sync-card-actions">
+                  <p class="dev-muted">
+                    Open a fresh single-use link in a second browser tab synced live via <code>BroadcastChannel</code>, or scan the QR on your phone for standalone preview.
+                  </p>
+                  <div class="sync-btn-row">
+                    <button type="button" class="btn-dev-primary" id="btn-open-second-tab">
+                      Open Phone in 2nd Tab (BroadcastChannel) ↗
+                    </button>
+                    <button type="button" class="btn-dev" id="btn-copy-link">
+                      Copy Link
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="dev-card">
+              <div class="dev-card-head">
+                <h3>Live <code>MemoryStore</code> SHA-256 Hash Inspector</h3>
+                <div class="ins-tabs">
+                  <button type="button" class="ins-tab active" data-ins-tab="store">Hashes</button>
+                  <button type="button" class="ins-tab" data-ins-tab="html">Raw HTML</button>
+                </div>
+              </div>
+              <div id="store-inspector" class="store-inspector"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </details>
+
     <footer class="footer">
-      <span>
-        Powered by the real zero-dependency <code>ts/src/</code> core of
-        <a href="https://github.com/XORwell/tapgrant" target="_blank" rel="noopener">tapgrant</a>
-        (RFC 8628 + single-use links + browser seat binding + R/C/I step-up).
-      </span>
-      <span>100% client-side · Works offline · Multi-tab sync via <code>BroadcastChannel</code></span>
+      Real <code>@tapgrant/core</code> (Web Crypto + RFC 8628 single-use links) running 100% client-side in your browser.
     </footer>
   </div>
 

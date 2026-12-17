@@ -2,15 +2,16 @@
  * TapGrant Interactive 1-Tap Approval Demo — Browser UI Controller.
  *
  * Supports two modes in a single zero-CDN static app:
- * 1. Split-screen mode (default): Simulated AI Agent + Live Terminal (left) and Smartphone Approval View (right)
- * 2. Standalone Phone Tab (?mode=phone&sid=...&c=...): Syncs live with the Agent tab via BroadcastChannel
+ * 1. Split-screen mode (default): Simple 2-step AI Agent + Your Phone view,
+ *    with a collapsible "Under the hood" Developer Tools section below the fold.
+ * 2. Standalone Phone Tab (?mode=phone&sid=...&sc=...&c=...): Syncs live with
+ *    the Agent tab via BroadcastChannel, or runs standalone if opened on another device.
  */
 
 import { escapeHtml, randomToken } from "../../ts/src/index.ts";
 import {
   DEMO_CHANNEL_NAME,
   DEMO_USER,
-  REV_LABELS,
   TapGrantDemoEngine,
   type BridgeMessage,
   type PhoneDecideResult,
@@ -21,11 +22,11 @@ import { renderQrSvg } from "./qr.ts";
 import { DEMO_SCENARIOS, getScenarioById } from "./scenarios.ts";
 
 type EmbeddedPhoneState =
-  | { view: "notification" }
+  | { view: "loading" }
   | { view: "login"; seat: string; redirectLocation: string; appName: string; appDomain: string }
-  | { view: "card"; seat: string; card: SerializedCardView; confirmedIrreversible: boolean }
+  | { view: "card"; seat: string; card: SerializedCardView }
   | { view: "remote_active" }
-  | { view: "result"; outcome: "approved" | "denied" | "gone" | "expired"; title: string; subtitle: string; detail?: string };
+  | { view: "result"; outcome: "approved" | "denied" | "gone" | "expired"; title: string; subtitle: string };
 
 function qs<T extends HTMLElement = HTMLElement>(selector: string): T {
   const el = document.querySelector<T>(selector);
@@ -57,13 +58,6 @@ function applyTheme(theme: "dark" | "light"): void {
   }
 }
 
-function formatDuration(sec: number): string {
-  const clamped = Math.max(0, Math.floor(sec));
-  const m = Math.floor(clamped / 60);
-  const s = clamped % 60;
-  return `${m}:${String(s).padStart(2, "0")}`;
-}
-
 function buildSecondTabUrl(sid: string, scenarioId: string, linkSecret: string): string {
   const url = new URL(window.location.href);
   url.search = "";
@@ -75,195 +69,110 @@ function buildSecondTabUrl(sid: string, scenarioId: string, linkSecret: string):
   return url.toString();
 }
 
-function renderEffectsHtml(card: SerializedCardView): string {
-  const order: readonly ("I" | "C" | "R")[] = ["I", "C", "R"];
-  const sorted = [...card.effects].sort((a, b) => order.indexOf(a.rev) - order.indexOf(b.rev));
-
-  return sorted
-    .map((eff) => {
-      const rankClass = `rank-pill rank-${eff.rev}`;
-      const cardClass = eff.rev === "I" ? "effect-item effect-I" : `effect-item effect-${eff.rev}`;
-      return `
-        <li class="${cardClass}">
-          <div class="effect-head">
-            <span class="effect-title">${escapeHtml(eff.title)}</span>
-            <span class="${rankClass}" title="${escapeHtml(REV_LABELS[eff.rev])}">${escapeHtml(eff.rev)}</span>
-          </div>
-          ${eff.description ? `<p class="effect-desc">${escapeHtml(eff.description)}</p>` : ""}
-          <div class="effect-rev-label">${escapeHtml(REV_LABELS[eff.rev])}</div>
-        </li>
-      `;
-    })
-    .join("");
+function truncateToken(token: unknown): string {
+  if (typeof token !== "string" || token.length === 0) return "tpo_…";
+  if (token.length <= 18) return token;
+  return `${token.slice(0, 14)}…${token.slice(-4)}`;
 }
 
-function renderCardMarkup(
-  card: SerializedCardView,
-  confirmedIrreversible: boolean,
-  isRemoteTab: boolean,
-): string {
-  const hasIrreversible = card.effects.some((e) => e.rev === "I");
-  const needsConfirm = card.requireIrreversibleConfirm && hasIrreversible;
-  const approveDisabled = needsConfirm && !confirmedIrreversible;
-  const approveLabel = hasIrreversible
-    ? "Yes, permanently allow"
-    : card.purpose === "step_up"
-      ? "Allow this action"
-      : "Allow access";
-
+/**
+ * Clean, 1-tap mobile Approval Card used in both embedded phone and 2nd tab (?mode=phone).
+ */
+function renderApprovalCardMarkup(card: SerializedCardView): string {
+  const scenario = getScenarioById(card.scenarioId);
   const compareBlock =
     card.codeMode === "compare_only" && card.userCode
       ? `
         <div class="phone-compare-box">
-          <div class="compare-label">Compare code with your device · never type</div>
-          <div class="compare-code">${escapeHtml(card.userCode)}</div>
-          <div class="compare-hint">Verify this 6-char code matches your agent terminal</div>
+          <div class="phone-compare-code">${escapeHtml(card.userCode)}</div>
+          <div class="phone-compare-hint">Matches your agent screen — never typed</div>
         </div>
       `
       : "";
 
-  const irreversibleBanner = hasIrreversible
-    ? `
-      <div class="irreversible-alert" role="alert">
-        <span class="alert-icon" aria-hidden="true">⚠</span>
-        <div>
-          <strong>Irreversible action (Rank I)</strong>
-          <p>Once approved, this cannot be unread, unsent, or undone.</p>
-        </div>
-      </div>
-    `
-    : "";
-
-  const confirmCheckbox = needsConfirm
-    ? `
-      <label class="confirm-check">
-        <input type="checkbox" id="irreversible-confirm" ${confirmedIrreversible ? "checked" : ""}>
-        <span>I reviewed the recipient and understand this cannot be undone</span>
-      </label>
-    `
-    : "";
+  const bulletsHtml = scenario.phoneBullets
+    .map((line) => `<li>${escapeHtml(line)}</li>`)
+    .join("");
 
   return `
-    <div class="phone-card">
-      <div class="card-app-row">
-        <div class="app-badge">${escapeHtml(card.appName)}</div>
-        <span class="purpose-chip purpose-${escapeHtml(card.purpose)}">
-          ${card.purpose === "step_up" ? "1-Shot Step-Up" : "Device Connect"}
-        </span>
+    <div class="approval-card">
+      <div class="approval-card-top">
+        <span class="risk-pill pill-${escapeHtml(scenario.phoneRiskRank)}">${escapeHtml(scenario.phoneRiskLabel)}</span>
+        <span class="approval-app-name">${escapeHtml(card.appName)}</span>
       </div>
 
-      <div class="signed-in-row">
-        <span class="avatar-dot" aria-hidden="true">AR</span>
-        <div>
-          <div class="signed-in-name">${escapeHtml(card.person?.name ?? DEMO_USER.name)}</div>
-          <div class="signed-in-sub">${escapeHtml(card.person?.email ?? DEMO_USER.email)} · existing app session</div>
-        </div>
-      </div>
-
-      <div class="actor-card">
-        <div class="actor-eyebrow">Who is acting</div>
-        <div class="actor-title">${escapeHtml(card.actorLabel)}</div>
-        <div class="actor-meta">
-          <code>${escapeHtml(card.clientId)}</code> · ${escapeHtml(card.actorDetail)}
-        </div>
-      </div>
+      <h3 class="approval-title">${escapeHtml(scenario.title)}</h3>
+      <p class="approval-summary">${escapeHtml(scenario.phoneSummary)}</p>
 
       ${compareBlock}
-      ${irreversibleBanner}
 
-      <p class="card-summary">${escapeHtml(card.summary)}</p>
-
-      <ul class="effects-list">
-        ${renderEffectsHtml(card)}
+      <ul class="consequence-list">
+        ${bulletsHtml}
       </ul>
 
-      ${confirmCheckbox}
-
-      <div class="card-actions">
-        <button
-          type="button"
-          class="btn-approve ${hasIrreversible ? "btn-approve-danger" : ""}"
-          data-action="approve"
-          ${approveDisabled ? "disabled" : ""}
-        >
-          ${escapeHtml(approveLabel)}
+      <div class="approval-actions">
+        <button type="button" class="btn-allow" data-action="approve">
+          ${escapeHtml(scenario.allowButtonLabel)}
         </button>
-        <button type="button" class="btn-deny" data-action="deny">Deny</button>
-      </div>
-
-      <div class="card-footnote">
-        ${isRemoteTab ? "Synced live via BroadcastChannel · " : ""}Seat cookie bound · Only tap Allow if you started this
+        <button type="button" class="btn-deny" data-action="deny">
+          Deny
+        </button>
       </div>
     </div>
   `;
 }
 
-function renderLoginGateMarkup(
+function renderLoginRedirectMarkup(
   appName: string,
   appDomain: string,
   redirectLocation: string,
 ): string {
   return `
     <div class="phone-login-card">
-      <div class="login-pill-row">
-        <span class="pill-http">303 → ${escapeHtml(redirectLocation)}</span>
-      </div>
-      <div class="login-brand">${escapeHtml(appName)}</div>
-      <h3 class="login-heading">Sign in to continue</h3>
-      <p class="login-copy">
+      <span class="login-http-pill">303 → ${escapeHtml(redirectLocation)}</span>
+      <h3>Sign in to ${escapeHtml(appName)}</h3>
+      <p>
         Your phone wasn't signed in to <strong>${escapeHtml(appDomain)}</strong> yet.
-        TapGrant redirected you to your app's own login page without losing your approval request.
+        TapGrant redirected to your app's own login page without losing the request.
       </p>
-
-      <div class="seat-preserved-box">
-        <div class="seat-row">
-          <span class="seat-dot"></span>
-          <span><code>tapgrant_seat</code> cookie preserved (HttpOnly)</span>
-        </div>
-        <div class="seat-row">
-          <span class="seat-dot"></span>
-          <span>Single-use <code>?c=</code> secret already burned &amp; stripped from URL</span>
-        </div>
+      <div class="seat-note">
+        ✓ <code>tapgrant_seat</code> HttpOnly cookie preserved · single-use link already burned
       </div>
-
-      <button type="button" class="btn-login-passkey" data-action="complete-login">
+      <button type="button" class="btn-passkey" data-action="complete-login">
         Sign in as ${escapeHtml(DEMO_USER.name)} (Passkey)
       </button>
-      <p class="login-sub-note">Returns automatically to <code>/oauth/connect</code> with your bound seat.</p>
     </div>
   `;
 }
 
 // ============================================================================
-// MODE 1: SPLIT-SCREEN HOST CONTROLLER
+// MODE 1: SPLIT-SCREEN DEMO CONTROLLER
 // ============================================================================
 
 function initSplitScreenDemo(): void {
-  const scenarioBar = qs("#scenario-bar");
-  const agentStatusBadge = qs("#agent-status-badge");
-  const agentTtl = qs("#agent-ttl");
-  const agentPollBar = qs("#agent-poll-bar");
-  const agentPollText = qs("#agent-poll-text");
-  const agentSummaryBox = qs("#agent-summary-box");
-  const terminalLog = qs("#terminal-log");
+  const actionList = qs("#action-list");
+  const agentStatusCard = qs("#agent-status-card");
   const phoneUrlBar = qs("#phone-url-bar");
   const phoneScreen = qs("#phone-screen");
-  const loginGateCheckbox = qs<HTMLInputElement>("#login-gate-toggle");
-  const inspectorPanel = qs("#inspector-panel");
-  const inspectorBody = qs("#inspector-body");
-  const btnPollNow = qs<HTMLButtonElement>("#btn-poll-now");
+
+  // Collapsible Developer Tools elements
+  const devEventCount = qs("#dev-event-count");
+  const protocolLog = qs("#protocol-log");
+  const storeInspector = qs("#store-inspector");
+  const devQrFrame = qs("#dev-qr-frame");
+  const devTestFeedback = qs("#dev-test-feedback");
   const btnReplayLink = qs<HTMLButtonElement>("#btn-replay-link");
+  const btnSlowDown = qs<HTMLButtonElement>("#btn-slow-down");
+  const btnLoginRedirect = qs<HTMLButtonElement>("#btn-login-redirect");
   const btnExpireNow = qs<HTMLButtonElement>("#btn-expire-now");
-  const btnInspect = qs<HTMLButtonElement>("#btn-inspect");
   const btnClearLog = qs<HTMLButtonElement>("#btn-clear-log");
+  const btnOpenSecondTab = qs<HTMLButtonElement>("#btn-open-second-tab");
+  const btnCopyLink = qs<HTMLButtonElement>("#btn-copy-link");
 
   let selectedScenarioId = DEMO_SCENARIOS[0]!.id;
-  let phoneState: EmbeddedPhoneState = { view: "notification" };
-  let inspectorOpen = false;
+  let phoneState: EmbeddedPhoneState = { view: "loading" };
   let inspectorTab: "store" | "html" = "store";
-  let lastPollAtMs = Date.now();
   let pollTimer: number | null = null;
-  let tickTimer: number | null = null;
   let cachedQrSid = "";
   let cachedQrSvg = "";
 
@@ -278,6 +187,17 @@ function initSplitScreenDemo(): void {
     channel?.postMessage(msg);
   }
 
+  function showDevFeedback(text: string, tone: "info" | "warn" | "ok" = "info"): void {
+    devTestFeedback.hidden = false;
+    devTestFeedback.className = `dev-test-feedback ${tone === "warn" ? "fb-warn" : tone === "ok" ? "fb-ok" : ""}`;
+    devTestFeedback.textContent = text;
+  }
+
+  function clearDevFeedback(): void {
+    devTestFeedback.hidden = true;
+    devTestFeedback.textContent = "";
+  }
+
   function stopPolling(): void {
     if (pollTimer !== null) {
       window.clearTimeout(pollTimer);
@@ -285,11 +205,10 @@ function initSplitScreenDemo(): void {
     }
   }
 
-  function scheduleNextPoll(): void {
+  function scheduleNextPoll(delayMs?: number): void {
     stopPolling();
     if (!engine.active || engine.active.state !== "waiting") return;
-    const waitMs = Math.max(1000, engine.active.currentInterval * 1000);
-    lastPollAtMs = Date.now();
+    const waitMs = delayMs ?? Math.max(1000, engine.active.currentInterval * 1000);
     pollTimer = window.setTimeout(async () => {
       if (!engine.active || engine.active.state !== "waiting") return;
       await engine.pollOnce(false);
@@ -301,33 +220,12 @@ function initSplitScreenDemo(): void {
     }, waitMs);
   }
 
-  async function launchScenario(scenarioId: string): Promise<void> {
-    if (engine.active && engine.active.state === "waiting") {
-      postBridge({ type: "HOST_SESSION_ENDED", sid: engine.active.sid, reason: "replaced" });
-    }
-    selectedScenarioId = scenarioId;
+  function triggerPromptPollAfterDecision(): void {
     stopPolling();
-    phoneState = { view: "notification" };
-    await engine.startScenario(scenarioId);
-    // Do first poll after a brief beat so the user immediately sees authorization_pending
-    lastPollAtMs = Date.now();
     pollTimer = window.setTimeout(async () => {
       if (!engine.active || engine.active.state !== "waiting") return;
       await engine.pollOnce(false);
-      if (engine.active && engine.active.state === "waiting") {
-        scheduleNextPoll();
-      }
-    }, 850);
-    renderAll();
-  }
-
-  async function handleEmbeddedOpenLink(): Promise<void> {
-    if (!engine.active) return;
-    const res = await engine.openPhoneLink(engine.active.linkSecret, {
-      loggedIn: !engine.loginGateEnabled,
-      source: "embedded",
-    });
-    applyEmbeddedOpenResult(res);
+    }, 320);
   }
 
   function applyEmbeddedOpenResult(res: PhoneOpenResult): void {
@@ -336,7 +234,6 @@ function initSplitScreenDemo(): void {
         view: "card",
         seat: res.seat,
         card: res.card,
-        confirmedIrreversible: false,
       };
     } else if (res.kind === "login_required") {
       phoneState = {
@@ -352,14 +249,55 @@ function initSplitScreenDemo(): void {
         outcome: "gone",
         title: `${res.status} Gone`,
         subtitle: res.reason,
-        detail: "TapGrant burns every verification link on its first GET request.",
       };
     }
     renderAll();
   }
 
+  /**
+   * Start a scenario and IMMEDIATELY open the real TapGrant Approval Card on the phone.
+   */
+  async function launchScenario(
+    scenarioId: string,
+    opts: { withLoginGate?: boolean; autoOpenOnPhone?: boolean } = {},
+  ): Promise<void> {
+    const withLoginGate = opts.withLoginGate ?? false;
+    const autoOpenOnPhone = opts.autoOpenOnPhone ?? true;
+
+    if (engine.active && engine.active.state === "waiting") {
+      postBridge({ type: "HOST_SESSION_ENDED", sid: engine.active.sid, reason: "replaced" });
+    }
+    selectedScenarioId = scenarioId;
+    stopPolling();
+    clearDevFeedback();
+    engine.loginGateEnabled = withLoginGate;
+
+    const session = await engine.startScenario(scenarioId);
+
+    if (autoOpenOnPhone) {
+      const openRes = await engine.openPhoneLink(session.linkSecret, {
+        loggedIn: !withLoginGate,
+        source: "embedded",
+      });
+      applyEmbeddedOpenResult(openRes);
+    } else {
+      phoneState = { view: "remote_active" };
+      renderAll();
+    }
+
+    // Run first poll shortly after start so live protocol log captures 202 authorization_pending
+    scheduleNextPoll(650);
+  }
+
+  function nextScenarioId(): string {
+    const idx = DEMO_SCENARIOS.findIndex((s) => s.id === selectedScenarioId);
+    const next = DEMO_SCENARIOS[(idx + 1) % DEMO_SCENARIOS.length]!;
+    return next.id;
+  }
+
   async function handleEmbeddedLoginComplete(): Promise<void> {
     if (phoneState.view !== "login") return;
+    engine.loginGateEnabled = false;
     const res = await engine.fetchSeatedView(phoneState.seat, {
       loggedIn: true,
       source: "embedded",
@@ -377,19 +315,16 @@ function initSplitScreenDemo(): void {
       phoneState = {
         view: "result",
         outcome: "approved",
-        title: res.purpose === "step_up" ? "Action Approved" : "Device Connected",
-        subtitle: "Your assistant will pick up the grant token on its next poll.",
-        detail: `Seat cookie cleared (Max-Age=0) · ${res.clientId}`,
+        title: "Approved",
+        subtitle: "Single-use token sent to the AI agent.",
       };
-      // Trigger a prompt poll right after approval (respecting interval or slightly after)
       triggerPromptPollAfterDecision();
     } else if (res.kind === "denied") {
       phoneState = {
         view: "result",
         outcome: "denied",
-        title: "Request Denied",
-        subtitle: "Access was refused. The agent was blocked and cannot proceed.",
-        detail: "Seat cookie cleared (Max-Age=0) · Fail-closed",
+        title: "Denied",
+        subtitle: "Agent was blocked — action never ran.",
       };
       triggerPromptPollAfterDecision();
     } else {
@@ -403,15 +338,6 @@ function initSplitScreenDemo(): void {
     renderAll();
   }
 
-  function triggerPromptPollAfterDecision(): void {
-    // Wait until at least 350ms so the user watches the agent poll pick up the result cleanly
-    stopPolling();
-    pollTimer = window.setTimeout(async () => {
-      if (!engine.active || engine.active.state !== "waiting") return;
-      await engine.pollOnce(false);
-    }, 450);
-  }
-
   // BroadcastChannel listener for 2nd Tab (?mode=phone)
   if (channel) {
     channel.onmessage = async (event: MessageEvent<BridgeMessage>) => {
@@ -419,8 +345,6 @@ function initSplitScreenDemo(): void {
       if (!msg || typeof msg !== "object") return;
 
       if (msg.type === "PHONE_OPEN_LINK") {
-        // Only the host tab that owns this sid should answer; stale/other tabs stay silent so
-        // the real owner tab replies (or the phone tab falls back cleanly to standalone preview).
         if (!engine.active || engine.active.sid !== msg.sid) return;
         const result = await engine.openPhoneLink(msg.linkSecret, {
           loggedIn: msg.loggedIn && !engine.loginGateEnabled,
@@ -466,8 +390,7 @@ function initSplitScreenDemo(): void {
             view: "result",
             outcome: "approved",
             title: "Approved in 2nd Tab",
-            subtitle: "Resolved over BroadcastChannel — agent polling loop received the token.",
-            detail: `Seat burned · ${result.clientId}`,
+            subtitle: "Resolved live over BroadcastChannel.",
           };
           triggerPromptPollAfterDecision();
         } else if (result.kind === "denied") {
@@ -475,8 +398,7 @@ function initSplitScreenDemo(): void {
             view: "result",
             outcome: "denied",
             title: "Denied in 2nd Tab",
-            subtitle: "Denied over BroadcastChannel — agent polling loop halted safely.",
-            detail: "Seat burned · Fail-closed",
+            subtitle: "Blocked live over BroadcastChannel.",
           };
           triggerPromptPollAfterDecision();
         }
@@ -486,144 +408,172 @@ function initSplitScreenDemo(): void {
     };
   }
 
-  function renderScenarioBar(): void {
-    scenarioBar.innerHTML = DEMO_SCENARIOS.map((sc) => {
-      const active = sc.id === selectedScenarioId ? "active" : "";
+  // ==========================================================================
+  // RENDERERS
+  // ==========================================================================
+
+  function renderActionButtons(): void {
+    actionList.innerHTML = DEMO_SCENARIOS.map((sc) => {
+      const isActive = sc.id === selectedScenarioId ? "active" : "";
       return `
         <button
           type="button"
-          class="scenario-card scenario-${escapeHtml(sc.badgeRank)} ${active}"
+          class="action-btn rank-${escapeHtml(sc.badgeRank)} ${isActive}"
           data-scenario="${escapeHtml(sc.id)}"
         >
-          <div class="scenario-card-top">
-            <span class="scenario-pill pill-${escapeHtml(sc.badgeRank)}">${escapeHtml(sc.badge)}</span>
-          </div>
-          <div class="scenario-title">${escapeHtml(sc.title)}</div>
-          <div class="scenario-sub">${escapeHtml(sc.subtitle)}</div>
+          <span class="action-btn-left">
+            <span class="action-emoji" aria-hidden="true">${sc.emoji}</span>
+            <span class="action-label">${escapeHtml(sc.actionLabel)}</span>
+          </span>
+          <span class="risk-pill pill-${escapeHtml(sc.badgeRank)}">${escapeHtml(sc.pillText)}</span>
         </button>
       `;
     }).join("");
   }
 
-  function renderAgentHeaderAndSummary(): void {
+  function renderAgentStatusCard(): void {
     const active = engine.active;
     if (!active) {
-      agentStatusBadge.className = "status-badge status-idle";
-      agentStatusBadge.textContent = "IDLE";
-      agentTtl.textContent = "—";
-      agentSummaryBox.innerHTML = "";
+      agentStatusCard.className = "agent-status-card state-waiting";
+      agentStatusCard.innerHTML = `<div class="status-headline">Pick an action above to start.</div>`;
       return;
     }
 
-    const statusMap: Record<typeof active.state, { cls: string; label: string }> = {
-      waiting: { cls: "status-waiting", label: "POLLING · PENDING" },
-      approved: { cls: "status-approved", label: "APPROVED · TOKEN ISSUED" },
-      denied: { cls: "status-denied", label: "DENIED · FAIL-CLOSED" },
-      expired: { cls: "status-expired", label: "EXPIRED · PURGED" },
-    };
-    const st = statusMap[active.state];
-    agentStatusBadge.className = `status-badge ${st.cls}`;
-    agentStatusBadge.textContent = st.label;
-
-    const rem = engine.remainingSeconds();
-    agentTtl.textContent =
-      active.state === "waiting" ? `TTL ${formatDuration(rem)}` : `Ended`;
-
-    const tabUrl = buildSecondTabUrl(active.sid, active.scenario.id, active.linkSecret);
-    const secondTabLabel = active.linkConsumed
-      ? "Test Replay in 2nd Tab (410) ↗"
-      : "Open Phone in 2nd Tab ↗";
-
-    const compareBanner = active.authResponse.user_code
-      ? `
-        <div class="agent-compare-strip">
-          <div>
-            <span class="agent-compare-eyebrow">Compare Code (never typed)</span>
-            <div class="agent-compare-hint">Ask the human to verify this matches their phone screen</div>
-          </div>
-          <div class="agent-compare-value">${escapeHtml(active.authResponse.user_code)}</div>
-        </div>
-      `
-      : "";
-
-    const tokenCard =
-      active.state === "approved" && active.tokenResponse
+    if (active.state === "waiting") {
+      const compareHtml = active.authResponse.user_code
         ? `
-          <div class="token-output-box token-approved">
-            <div class="token-output-head">
-              <span>✓ Cryptographic Grant Token Received</span>
-              <code>200 OK</code>
-            </div>
-            <pre>${escapeHtml(JSON.stringify(active.tokenResponse, null, 2))}</pre>
+          <div class="status-compare-box">
+            <span class="status-compare-label">Compare code</span>
+            <span class="status-compare-code">${escapeHtml(active.authResponse.user_code)}</span>
           </div>
         `
-        : active.state === "denied"
-          ? `
-            <div class="token-output-box token-denied">
-              <div class="token-output-head">
-                <span>✕ Agent Blocked — Human Denied</span>
-                <code>400 access_denied</code>
-              </div>
-              <p>The upstream tool <code>${escapeHtml(active.scenario.rpcToolName)}</code> was never executed.</p>
-            </div>
-          `
-          : active.state === "expired"
-            ? `
-              <div class="token-output-box token-expired">
-                <div class="token-output-head">
-                  <span>⏱ Session Expired — Purged from Store</span>
-                  <code>400 expired_token</code>
-                </div>
-                <p>The approval window closed; start a fresh session to retry.</p>
-              </div>
-            `
-            : "";
+        : "";
+      const subText =
+        phoneState.view === "remote_active"
+          ? "Approve or deny in the 2nd browser tab to continue."
+          : phoneState.view === "login"
+            ? "Sign in on the phone first — your approval request is preserved."
+            : "Tap Allow or Deny on the phone to continue.";
 
-    agentSummaryBox.innerHTML = `
-      <div class="agent-meta-grid">
-        <div class="meta-cell">
-          <span class="meta-key">Client</span>
-          <code class="meta-val">${escapeHtml(active.scenario.clientId)}</code>
+      agentStatusCard.className = "agent-status-card state-waiting";
+      agentStatusCard.innerHTML = `
+        <div class="status-main-row">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <span class="status-headline">⏳ Waiting for human approval…</span>
         </div>
-        <div class="meta-cell">
-          <span class="meta-key">Policy</span>
-          <span class="meta-val">${escapeHtml(active.scenario.policyLabel)}</span>
-        </div>
-        <div class="meta-cell">
-          <span class="meta-key">Scope</span>
-          <code class="meta-val">${escapeHtml(active.scenario.scope)}</code>
-        </div>
-        <div class="meta-cell">
-          <span class="meta-key">Link State</span>
-          <span class="meta-val ${active.linkConsumed ? "text-warn" : "text-ok"}">
-            ${active.linkConsumed ? "Burned (single-use)" : "Fresh (unopened)"}
-          </span>
-        </div>
-      </div>
+        ${compareHtml}
+        <p class="status-sub">${escapeHtml(subText)}</p>
+      `;
+      return;
+    }
 
-      ${compareBanner}
+    if (active.state === "approved") {
+      const tokenPreview = truncateToken(active.tokenResponse?.["access_token"]);
+      agentStatusCard.className = "agent-status-card state-approved";
+      agentStatusCard.innerHTML = `
+        <div class="status-headline">✅ Approved! Agent received single-use token and ran the action.</div>
+        <div class="status-token-line">Token: ${escapeHtml(tokenPreview)}</div>
+      `;
+      return;
+    }
 
-      <div class="tab-sync-row">
-        <a
-          class="btn-second-tab"
-          href="${escapeHtml(tabUrl)}"
-          target="_blank"
-          rel="noopener"
-        >${escapeHtml(secondTabLabel)}</a>
-        <button type="button" class="btn-subtle" id="btn-copy-link" data-copy-url="${escapeHtml(tabUrl)}">
-          Copy 2nd-Tab Link
-        </button>
-        <button type="button" class="btn-subtle" id="btn-restart-scenario">
-          ↻ Reset Session
-        </button>
-      </div>
+    if (active.state === "denied") {
+      agentStatusCard.className = "agent-status-card state-denied";
+      agentStatusCard.innerHTML = `
+        <div class="status-headline">🛑 Denied. Agent stopped — action was never executed.</div>
+      `;
+      return;
+    }
 
-      ${tokenCard}
+    agentStatusCard.className = "agent-status-card state-expired";
+    agentStatusCard.innerHTML = `
+      <div class="status-headline">⏱ Expired. Request timed out.</div>
     `;
   }
 
-  function renderTerminal(): void {
-    const html = engine.traces
+  function renderPhone(): void {
+    const active = engine.active;
+    if (!active) {
+      phoneUrlBar.textContent = "tapgrant.local";
+      phoneScreen.innerHTML = "";
+      return;
+    }
+
+    if (active.state === "expired" && phoneState.view !== "result") {
+      phoneState = {
+        view: "result",
+        outcome: "expired",
+        title: "Expired",
+        subtitle: "This approval request timed out.",
+      };
+    }
+
+    if (phoneState.view === "card") {
+      phoneUrlBar.textContent = `${phoneState.card.appDomain}/oauth/connect`;
+      phoneScreen.innerHTML = renderApprovalCardMarkup(phoneState.card);
+      return;
+    }
+
+    if (phoneState.view === "login") {
+      phoneUrlBar.textContent = `${phoneState.appDomain}${phoneState.redirectLocation}`;
+      phoneScreen.innerHTML = renderLoginRedirectMarkup(
+        phoneState.appName,
+        phoneState.appDomain,
+        phoneState.redirectLocation,
+      );
+      return;
+    }
+
+    if (phoneState.view === "remote_active") {
+      phoneUrlBar.textContent = `${active.scenario.appDomain}/oauth/connect`;
+      phoneScreen.innerHTML = `
+        <div class="phone-remote-state">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <h3>Opened in 2nd Browser Tab</h3>
+          <p>Tap Allow or Deny in your second tab — this screen syncs live via <code>BroadcastChannel</code>.</p>
+          <button type="button" class="btn-next-action" data-action="restart-current">
+            Show card here instead
+          </button>
+        </div>
+      `;
+      return;
+    }
+
+    if (phoneState.view === "result") {
+      phoneUrlBar.textContent = `${active.scenario.appDomain}/oauth/connect`;
+      const icon =
+        phoneState.outcome === "approved"
+          ? "✓"
+          : phoneState.outcome === "denied"
+            ? "✕"
+            : phoneState.outcome === "gone"
+              ? "⊘"
+              : "⏱";
+      phoneScreen.innerHTML = `
+        <div class="phone-result outcome-${escapeHtml(phoneState.outcome)}">
+          <div class="result-icon">${icon}</div>
+          <h3>${escapeHtml(phoneState.title)}</h3>
+          <p>${escapeHtml(phoneState.subtitle)}</p>
+          <button type="button" class="btn-next-action" data-action="try-another">
+            Try another action
+          </button>
+        </div>
+      `;
+    }
+  }
+
+  function renderDevTools(): void {
+    const active = engine.active;
+    const isWaiting = Boolean(active && active.state === "waiting");
+
+    devEventCount.textContent = `${engine.traces.length} ${engine.traces.length === 1 ? "event" : "events"}`;
+
+    btnReplayLink.disabled = !active;
+    btnSlowDown.disabled = !isWaiting;
+    btnExpireNow.disabled = !isWaiting;
+
+    // 1. Live HTTP / JSON-RPC protocol log
+    const logHtml = engine.traces
       .map((tr) => {
         const statusBadge =
           tr.status !== undefined
@@ -648,307 +598,180 @@ function initSplitScreenDemo(): void {
         `;
       })
       .join("");
+    protocolLog.innerHTML = logHtml || `<div class="dev-muted">No protocol events yet.</div>`;
+    protocolLog.scrollTop = protocolLog.scrollHeight;
 
-    terminalLog.innerHTML = html || `<div class="trace-empty">Select a scenario above to start.</div>`;
-    terminalLog.scrollTop = terminalLog.scrollHeight;
-  }
-
-  function renderPhone(): void {
-    const active = engine.active;
-    if (!active) {
-      phoneUrlBar.textContent = "tapgrant.local";
-      phoneScreen.innerHTML = `<div class="phone-empty">Pick a scenario on the left to start.</div>`;
-      return;
-    }
-
-    if (active.state === "expired" && phoneState.view !== "result") {
-      phoneState = {
-        view: "result",
-        outcome: "expired",
-        title: "Session Expired",
-        subtitle: "This approval request timed out and was removed from MemoryStore.",
-        detail: "400 expired_token",
-      };
-    }
-
-    if (phoneState.view === "notification") {
-      phoneUrlBar.textContent = "Notifications · Camera QR";
+    // 2. Scannable QR Code for current session
+    if (active && cachedQrSid !== active.sid) {
+      cachedQrSid = active.sid;
       const tabUrl = buildSecondTabUrl(active.sid, active.scenario.id, active.linkSecret);
-      if (cachedQrSid !== active.sid) {
-        cachedQrSid = active.sid;
-        cachedQrSvg = renderQrSvg(tabUrl, { moduleSize: 4, quiet: 2, ecc: "L" });
-      }
-      const codePill = active.authResponse.user_code
-        ? `<div class="notif-code-pill">Compare code: <strong>${escapeHtml(active.authResponse.user_code)}</strong></div>`
-        : "";
-      const loginHint = engine.loginGateEnabled
-        ? `<div class="notif-login-hint">🔒 App Login Gate ON — opening will redirect via <code>loginUrl</code></div>`
-        : "";
-
-      phoneScreen.innerHTML = `
-        <div class="phone-notif-stage">
-          <div class="push-notif-card">
-            <div class="push-notif-header">
-              <span class="push-app-dot"></span>
-              <strong>${escapeHtml(active.scenario.appName)}</strong>
-              <span class="push-time">now</span>
-            </div>
-            <div class="push-title">${escapeHtml(active.scenario.title)}</div>
-            <div class="push-body">${escapeHtml(active.scenario.actorLabel)} is waiting for your 1-tap approval.</div>
-            ${codePill}
-          </div>
-
-          <div class="qr-card">
-            <div class="qr-frame">${cachedQrSvg}</div>
-            <div class="qr-caption">
-              <strong>Real ISO/IEC 18004 QR Code</strong>
-              <span>Encodes single-use link <code>?c=${escapeHtml(active.linkSecret.slice(0, 10))}…</code></span>
-            </div>
-          </div>
-
-          ${loginHint}
-
-          <button type="button" class="btn-open-link" data-action="open-link">
-            Tap Link to Open Approval Card →
-          </button>
-
-          <p class="notif-helper">
-            Or click <strong>Open Phone in 2nd Tab ↗</strong> on the left to test live multi-tab BroadcastChannel sync.
-          </p>
-        </div>
-      `;
-      return;
+      cachedQrSvg = renderQrSvg(tabUrl, { moduleSize: 4, quiet: 2, ecc: "L" });
+      devQrFrame.innerHTML = cachedQrSvg;
     }
 
-    if (phoneState.view === "login") {
-      phoneUrlBar.textContent = `${phoneState.appDomain}${phoneState.redirectLocation}`;
-      phoneScreen.innerHTML = renderLoginGateMarkup(
-        phoneState.appName,
-        phoneState.appDomain,
-        phoneState.redirectLocation,
-      );
-      return;
-    }
-
-    if (phoneState.view === "card") {
-      phoneUrlBar.textContent = `${phoneState.card.appDomain}/oauth/connect`;
-      phoneScreen.innerHTML = renderCardMarkup(
-        phoneState.card,
-        phoneState.confirmedIrreversible,
-        false,
-      );
-      return;
-    }
-
-    if (phoneState.view === "remote_active") {
-      phoneUrlBar.textContent = `${active.scenario.appDomain}/oauth/connect`;
-      phoneScreen.innerHTML = `
-        <div class="phone-remote-state">
-          <div class="remote-pulse"></div>
-          <h3>Opened in 2nd Browser Tab</h3>
-          <p>
-            The single-use link was consumed in your second tab and bound to that browser's
-            <code>tapgrant_seat</code> cookie.
-          </p>
-          <p class="remote-sub">
-            Approve or deny there — this tab's agent polling loop will resolve immediately via
-            <code>BroadcastChannel</code>!
-          </p>
-        </div>
-      `;
-      return;
-    }
-
-    if (phoneState.view === "result") {
-      phoneUrlBar.textContent = `${active.scenario.appDomain}/oauth/connect`;
-      const icon =
-        phoneState.outcome === "approved"
-          ? "✓"
-          : phoneState.outcome === "denied"
-            ? "✕"
-            : phoneState.outcome === "gone"
-              ? "⊘"
-              : "⏱";
-      phoneScreen.innerHTML = `
-        <div class="phone-result outcome-${escapeHtml(phoneState.outcome)}">
-          <div class="result-circle">${icon}</div>
-          <h3>${escapeHtml(phoneState.title)}</h3>
-          <p>${escapeHtml(phoneState.subtitle)}</p>
-          ${phoneState.detail ? `<div class="result-detail">${escapeHtml(phoneState.detail)}</div>` : ""}
-          <button type="button" class="btn-try-again" data-action="restart">
-            Run Scenario Again
-          </button>
-        </div>
-      `;
-    }
-  }
-
-  function renderInspector(): void {
-    inspectorPanel.hidden = !inspectorOpen;
-    btnInspect.classList.toggle("active", inspectorOpen);
-    if (!inspectorOpen) return;
-
+    // 3. Live MemoryStore SHA-256 Hash Inspector
     const snap = engine.inspectStore();
-    const storeTabClass = inspectorTab === "store" ? "ins-tab active" : "ins-tab";
-    const htmlTabClass = inspectorTab === "html" ? "ins-tab active" : "ins-tab";
+    document.querySelectorAll<HTMLButtonElement>("[data-ins-tab]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset["insTab"] === inspectorTab);
+    });
 
-    const content =
-      inspectorTab === "store"
-        ? `
-          <p class="ins-note">
-            Live <code>MemoryStore</code> state (<code>sessions: ${snap.sessionCount}</code>).
-            Notice that <code>device_code</code>, <code>link_secret</code>, and <code>seat</code> are
-            <strong>never stored in plaintext</strong> — only SHA-256 hashes, and <code>linkHash</code>/<code>seatHash</code> burn to <code>null</code> immediately.
-          </p>
-          <pre class="ins-pre">${escapeHtml(
-            snap.session
-              ? JSON.stringify(snap.session, null, 2)
-              : "// Session purged from MemoryStore (already redeemed, denied, or expired)",
-          )}</pre>
-        `
-        : `
-          <p class="ins-note">
-            Exact HTML generated by TapGrant's real <code>renderApprovalPage()</code> in <code>ts/src/page.ts</code>:
-          </p>
-          <pre class="ins-pre">${escapeHtml(
-            snap.lastApprovalHtml ||
-              "// Open the single-use link on the phone first to generate the rendered TapGrant HTML page.",
-          )}</pre>
-        `;
-
-    inspectorBody.innerHTML = `
-      <div class="ins-tabs">
-        <button type="button" class="${storeTabClass}" data-ins-tab="store">MemoryStore (SHA-256 Hashes)</button>
-        <button type="button" class="${htmlTabClass}" data-ins-tab="html">renderApprovalPage() HTML</button>
-      </div>
-      ${content}
-    `;
+    if (inspectorTab === "store") {
+      storeInspector.innerHTML = `
+        <pre class="ins-pre">${escapeHtml(
+          snap.session
+            ? JSON.stringify(snap.session, null, 2)
+            : "// Session purged from MemoryStore (redeemed, denied, or expired)",
+        )}</pre>
+      `;
+    } else {
+      storeInspector.innerHTML = `
+        <pre class="ins-pre">${escapeHtml(
+          snap.lastApprovalHtml || "// No approval page HTML rendered yet.",
+        )}</pre>
+      `;
+    }
   }
 
   function renderAll(): void {
-    renderScenarioBar();
-    renderAgentHeaderAndSummary();
-    renderTerminal();
+    renderActionButtons();
+    renderAgentStatusCard();
     renderPhone();
-    renderInspector();
-
-    const active = engine.active;
-    const isWaiting = Boolean(active && active.state === "waiting");
-    btnPollNow.disabled = !active;
-    btnReplayLink.disabled = !active;
-    btnExpireNow.disabled = !isWaiting;
+    renderDevTools();
   }
 
-  // Smooth countdown bar & TTL ticker
-  tickTimer = window.setInterval(() => {
-    const active = engine.active;
-    if (!active || active.state !== "waiting") {
-      agentPollBar.style.width = "0%";
-      agentPollText.textContent = active ? `Polling stopped (${active.state})` : "Idle";
-      return;
-    }
-    const rem = engine.remainingSeconds();
-    agentTtl.textContent = `TTL ${formatDuration(rem)}`;
+  // ==========================================================================
+  // EVENT HANDLERS
+  // ==========================================================================
 
-    const intervalMs = Math.max(1000, active.currentInterval * 1000);
-    const elapsed = Date.now() - lastPollAtMs;
-    const pct = Math.min(100, Math.max(0, (elapsed / intervalMs) * 100));
-    const secLeft = Math.max(0, Math.ceil((intervalMs - elapsed) / 1000));
-    agentPollBar.style.width = `${pct}%`;
-    agentPollText.textContent = `Next POST /oauth/token in ${secLeft}s (interval=${active.currentInterval}s)`;
-  }, 150);
-
-  // Event delegation
-  scenarioBar.addEventListener("click", (e) => {
+  actionList.addEventListener("click", (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-scenario]");
     if (!btn) return;
     const id = btn.dataset["scenario"];
     if (id) void launchScenario(id);
   });
 
-  agentSummaryBox.addEventListener("click", async (e) => {
-    const target = e.target as HTMLElement;
-    const copyBtn = target.closest<HTMLButtonElement>("#btn-copy-link");
-    if (copyBtn) {
-      const url = copyBtn.dataset["copyUrl"] ?? "";
-      try {
-        await navigator.clipboard.writeText(url);
-        const orig = copyBtn.textContent;
-        copyBtn.textContent = "✓ Copied!";
-        window.setTimeout(() => {
-          copyBtn.textContent = orig;
-        }, 1500);
-      } catch {
-        window.prompt("Copy 2nd-Tab URL:", url);
-      }
-      return;
-    }
-    if (target.closest("#btn-restart-scenario")) {
-      void launchScenario(selectedScenarioId);
-    }
-  });
-
   phoneScreen.addEventListener("click", (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-action]");
     if (!btn) return;
     const action = btn.dataset["action"];
-    if (action === "open-link") {
-      void handleEmbeddedOpenLink();
-    } else if (action === "complete-login") {
-      void handleEmbeddedLoginComplete();
-    } else if (action === "approve") {
+    if (action === "approve") {
       void handleEmbeddedDecision("yes");
     } else if (action === "deny") {
       void handleEmbeddedDecision("no");
-    } else if (action === "restart") {
+    } else if (action === "complete-login") {
+      void handleEmbeddedLoginComplete();
+    } else if (action === "try-another") {
+      void launchScenario(nextScenarioId());
+    } else if (action === "restart-current") {
       void launchScenario(selectedScenarioId);
     }
   });
 
-  phoneScreen.addEventListener("change", (e) => {
-    const target = e.target as HTMLInputElement;
-    if (target.id === "irreversible-confirm" && phoneState.view === "card") {
-      phoneState.confirmedIrreversible = target.checked;
-      renderPhone();
+  // Protocol Test 1: 410 Link Replay
+  btnReplayLink.addEventListener("click", async () => {
+    const res = await engine.testLinkReplay();
+    if (res.kind === "gone") {
+      showDevFeedback(
+        `✓ ${res.status} Gone — replaying ?c= was rejected because the single-use link burned on first open.`,
+        "ok",
+      );
+    } else {
+      showDevFeedback("Link was still unconsumed and has now been opened.", "info");
     }
   });
 
-  loginGateCheckbox.addEventListener("change", () => {
-    engine.setLoginGate(loginGateCheckbox.checked);
-  });
-
-  btnPollNow.addEventListener("click", async () => {
-    await engine.pollOnce(true);
-    if (engine.active?.state === "waiting") {
+  // Protocol Test 2: 429 Slow Down
+  btnSlowDown.addEventListener("click", async () => {
+    if (!engine.active || engine.active.state !== "waiting") return;
+    let res = await engine.pollOnce(true);
+    // If more than `interval` seconds elapsed since last poll, send an immediate back-to-back poll to trigger real 429
+    if (res.status === 202 && engine.active.state === "waiting") {
+      res = await engine.pollOnce(true);
+    }
+    if (res.status === 429) {
+      showDevFeedback(
+        `✓ 429 slow_down — polled too fast! Interval escalated to ${engine.active.currentInterval}s.`,
+        "warn",
+      );
       scheduleNextPoll();
     }
   });
 
-  btnReplayLink.addEventListener("click", async () => {
-    const res = await engine.testLinkReplay();
-    if (res.kind === "card" || res.kind === "login_required") {
-      applyEmbeddedOpenResult(res);
-    }
+  // Protocol Test 3: App Login Redirect (loginUrl)
+  btnLoginRedirect.addEventListener("click", async () => {
+    await launchScenario(selectedScenarioId, { withLoginGate: true, autoOpenOnPhone: true });
+    showDevFeedback(
+      '✓ 303 → /login?next=/oauth/connect — phone redirected to app login while preserving the HttpOnly tapgrant_seat cookie.',
+      "ok",
+    );
   });
 
+  // Protocol Test 4: Expire Now
   btnExpireNow.addEventListener("click", async () => {
     stopPolling();
     await engine.forceExpire();
     if (engine.active) {
       postBridge({ type: "HOST_SESSION_ENDED", sid: engine.active.sid, reason: "expired" });
     }
+    showDevFeedback(
+      "✓ 400 expired_token — virtual clock advanced past TTL and session purged from MemoryStore.",
+      "warn",
+    );
   });
 
-  btnInspect.addEventListener("click", () => {
-    inspectorOpen = !inspectorOpen;
-    renderInspector();
+  // Open Phone in 2nd Tab (BroadcastChannel)
+  btnOpenSecondTab.addEventListener("click", async () => {
+    // Open synchronously in click handler to avoid browser popup blockers
+    const tabWin = window.open("about:blank", "_blank");
+    await launchScenario(selectedScenarioId, { withLoginGate: false, autoOpenOnPhone: false });
+    if (!engine.active) return;
+    const tabUrl = buildSecondTabUrl(
+      engine.active.sid,
+      engine.active.scenario.id,
+      engine.active.linkSecret,
+    );
+    if (tabWin) {
+      tabWin.opener = null;
+      tabWin.location.href = tabUrl;
+      showDevFeedback(
+        "✓ Fresh single-use link opened in 2nd tab — approve or deny there to watch live BroadcastChannel sync.",
+        "ok",
+      );
+    } else {
+      showDevFeedback(`Popup blocked — copy or open this link in a new tab: ${tabUrl}`, "warn");
+    }
   });
 
-  inspectorBody.addEventListener("click", (e) => {
-    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-ins-tab]");
-    if (!btn) return;
-    inspectorTab = btn.dataset["insTab"] === "html" ? "html" : "store";
-    renderInspector();
+  // Copy Link for 2nd Tab
+  btnCopyLink.addEventListener("click", async () => {
+    if (!engine.active || engine.active.linkConsumed || engine.active.state !== "waiting") {
+      await launchScenario(selectedScenarioId, { withLoginGate: false, autoOpenOnPhone: false });
+    }
+    if (!engine.active) return;
+    const tabUrl = buildSecondTabUrl(
+      engine.active.sid,
+      engine.active.scenario.id,
+      engine.active.linkSecret,
+    );
+    try {
+      await navigator.clipboard.writeText(tabUrl);
+      const orig = btnCopyLink.textContent;
+      btnCopyLink.textContent = "✓ Copied!";
+      showDevFeedback("✓ Copied fresh single-use 2nd-tab link to clipboard.", "ok");
+      window.setTimeout(() => {
+        btnCopyLink.textContent = orig;
+      }, 1500);
+    } catch {
+      window.prompt("Copy 2nd-Tab URL:", tabUrl);
+    }
+  });
+
+  // Inspector tabs (Hashes / Raw HTML)
+  document.querySelectorAll<HTMLButtonElement>("[data-ins-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      inspectorTab = btn.dataset["insTab"] === "html" ? "html" : "store";
+      renderDevTools();
+    });
   });
 
   btnClearLog.addEventListener("click", () => {
@@ -957,16 +780,15 @@ function initSplitScreenDemo(): void {
 
   window.addEventListener("beforeunload", () => {
     stopPolling();
-    if (tickTimer !== null) window.clearInterval(tickTimer);
     channel?.close();
   });
 
-  // Launch default scenario right away!
+  // Start immediately with the first scenario and Approval Card open!
   void launchScenario(selectedScenarioId);
 }
 
 // ============================================================================
-// MODE 2: STANDALONE 2ND-TAB PHONE VIEW (?mode=phone&sid=...&c=...)
+// MODE 2: STANDALONE 2ND-TAB PHONE VIEW (?mode=phone&sid=...&sc=...&c=...)
 // ============================================================================
 
 function initRemotePhoneTab(params: URLSearchParams): void {
@@ -980,14 +802,13 @@ function initRemotePhoneTab(params: URLSearchParams): void {
   root.innerHTML = `
     <div class="remote-shell">
       <div class="remote-topbar">
-        <div class="brand-lockup">
-          <span class="brand-icon" aria-hidden="true">⚡</span>
-          <strong>tapgrant</strong>
-          <span class="remote-badge" id="remote-sync-badge">Connecting to Agent tab…</span>
+        <div class="remote-brand">
+          <strong>TapGrant</strong>
+          <span class="remote-badge" id="remote-sync-badge">Connecting…</span>
         </div>
-        <button type="button" class="btn-subtle" id="theme-toggle">☀ Light</button>
+        <button type="button" class="btn-top" id="theme-toggle">☀ Light</button>
       </div>
-      <div class="phone-frame phone-frame-standalone">
+      <div class="phone-frame">
         <div class="phone-notch" aria-hidden="true"></div>
         <div class="phone-statusbar">
           <span>9:41</span>
@@ -995,13 +816,12 @@ function initRemotePhoneTab(params: URLSearchParams): void {
         </div>
         <div class="phone-addressbar">
           <span class="lock-icon" aria-hidden="true">🔒</span>
-          <span id="remote-url-bar">Opening single-use link…</span>
+          <span id="remote-url-bar">Opening link…</span>
         </div>
         <div class="phone-screen" id="remote-phone-screen">
           <div class="phone-remote-state">
-            <div class="remote-pulse"></div>
-            <h3>Consuming Single-Use Link…</h3>
-            <p>Talking to the Agent tab over <code>BroadcastChannel</code>.</p>
+            <span class="pulse-dot" aria-hidden="true"></span>
+            <h3>Loading approval request…</h3>
           </div>
         </div>
         <div class="phone-homebar" aria-hidden="true"></div>
@@ -1023,15 +843,10 @@ function initRemotePhoneTab(params: URLSearchParams): void {
     typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(DEMO_CHANNEL_NAME) : null;
 
   let currentSeat = "";
-  let currentCard: SerializedCardView | null = null;
-  let confirmedIrreversible = false;
   let fallbackEngine: TapGrantDemoEngine | null = null;
   let isFallbackMode = false;
 
-  const pending = new Map<
-    string,
-    { resolve: (msg: BridgeMessage) => void; timer: number }
-  >();
+  const pending = new Map<string, { resolve: (msg: BridgeMessage) => void; timer: number }>();
 
   function rpcToHost(msg: BridgeMessage, timeoutMs = 1300): Promise<BridgeMessage | null> {
     return new Promise((resolve) => {
@@ -1066,11 +881,7 @@ function initRemotePhoneTab(params: URLSearchParams): void {
         return;
       }
       if (msg.type === "HOST_SESSION_ENDED" && msg.sid === sid) {
-        renderRemoteResult(
-          "expired",
-          "Session Ended in Agent Tab",
-          "The host tab expired or replaced this authorization session.",
-        );
+        renderRemoteResult("expired", "Expired", "The request ended in the Agent tab.");
       }
     };
   }
@@ -1079,17 +890,15 @@ function initRemotePhoneTab(params: URLSearchParams): void {
     outcome: "approved" | "denied" | "gone" | "expired",
     title: string,
     subtitle: string,
-    detail?: string,
   ): void {
     const icon = outcome === "approved" ? "✓" : outcome === "denied" ? "✕" : outcome === "gone" ? "⊘" : "⏱";
     screen.innerHTML = `
       <div class="phone-result outcome-${escapeHtml(outcome)}">
-        <div class="result-circle">${icon}</div>
+        <div class="result-icon">${icon}</div>
         <h3>${escapeHtml(title)}</h3>
         <p>${escapeHtml(subtitle)}</p>
-        ${detail ? `<div class="result-detail">${escapeHtml(detail)}</div>` : ""}
-        <a class="btn-try-again" href="${escapeHtml(window.location.pathname)}">
-          Open Full Split-Screen Demo
+        <a class="btn-next-action" href="${escapeHtml(window.location.pathname)}">
+          Back to Full Demo
         </a>
       </div>
     `;
@@ -1098,35 +907,30 @@ function initRemotePhoneTab(params: URLSearchParams): void {
   function renderOpenResult(res: PhoneOpenResult): void {
     if (res.kind === "card") {
       currentSeat = res.seat;
-      currentCard = res.card;
-      confirmedIrreversible = false;
       urlBar.textContent = `${res.card.appDomain}/oauth/connect`;
-      screen.innerHTML = renderCardMarkup(res.card, confirmedIrreversible, !isFallbackMode);
+      screen.innerHTML = renderApprovalCardMarkup(res.card);
     } else if (res.kind === "login_required") {
       currentSeat = res.seat;
-      currentCard = null;
       urlBar.textContent = `${res.appDomain}${res.redirectLocation}`;
-      screen.innerHTML = renderLoginGateMarkup(res.appName, res.appDomain, res.redirectLocation);
+      screen.innerHTML = renderLoginRedirectMarkup(res.appName, res.appDomain, res.redirectLocation);
     } else {
       urlBar.textContent = "410 Gone";
-      renderRemoteResult(
-        "gone",
-        `${res.status} Gone`,
-        res.reason,
-        "Single-use TapGrant links burn atomically on first open.",
-      );
+      renderRemoteResult("gone", `${res.status} Gone`, res.reason);
     }
   }
 
   async function bootRemote(): Promise<void> {
     const reqId = randomToken("req_", 6);
-    const reply = await rpcToHost({
-      type: "PHONE_OPEN_LINK",
-      reqId,
-      sid,
-      linkSecret,
-      loggedIn: true,
-    }, 550);
+    const reply = await rpcToHost(
+      {
+        type: "PHONE_OPEN_LINK",
+        reqId,
+        sid,
+        linkSecret,
+        loggedIn: true,
+      },
+      550,
+    );
 
     if (reply && reply.type === "HOST_OPEN_RESULT") {
       syncBadge.textContent = "🔗 Live BroadcastChannel Sync";
@@ -1135,9 +939,9 @@ function initRemotePhoneTab(params: URLSearchParams): void {
       return;
     }
 
-    // Graceful standalone preview if scanned on a separate device where BroadcastChannel cannot reach Tab 1
+    // Standalone fallback if opened on another device (e.g. via QR scan)
     isFallbackMode = true;
-    syncBadge.textContent = "Standalone Device Preview";
+    syncBadge.textContent = "Standalone Mode";
     syncBadge.classList.add("badge-standalone");
     const scenario = getScenarioById(scenarioId);
     fallbackEngine = new TapGrantDemoEngine(() => {});
@@ -1194,27 +998,25 @@ function initRemotePhoneTab(params: URLSearchParams): void {
     }
 
     if (!result) {
-      renderRemoteResult("gone", "Host Tab Closed", "Could not reach the Agent tab over BroadcastChannel.");
+      renderRemoteResult("gone", "Agent Tab Closed", "Could not reach the Agent tab over BroadcastChannel.");
       return;
     }
 
     if (result.kind === "approved") {
       renderRemoteResult(
         "approved",
-        result.purpose === "step_up" ? "Action Approved" : "Device Connected",
+        "Approved",
         isFallbackMode
-          ? "Approved locally in standalone device preview."
-          : "Approved! Switch back to your Agent tab — its poll() loop just received the cryptographic token.",
-        `Seat cookie cleared (Max-Age=0) · ${result.clientId}`,
+          ? "Approved locally in standalone mode."
+          : "Switch back to the Agent tab — it just received the single-use token!",
       );
     } else if (result.kind === "denied") {
       renderRemoteResult(
         "denied",
-        "Request Denied",
+        "Denied",
         isFallbackMode
-          ? "Denied locally in standalone device preview."
-          : "Denied! Switch back to your Agent tab — it received 400 access_denied and halted safely.",
-        "Seat cookie cleared · Fail-closed",
+          ? "Denied locally in standalone mode."
+          : "Switch back to the Agent tab — the agent was blocked immediately.",
       );
     } else {
       renderRemoteResult("gone", `Error ${result.status}`, result.reason);
@@ -1231,14 +1033,6 @@ function initRemotePhoneTab(params: URLSearchParams): void {
       void handleRemoteDecide("yes");
     } else if (action === "deny") {
       void handleRemoteDecide("no");
-    }
-  });
-
-  screen.addEventListener("change", (e) => {
-    const target = e.target as HTMLInputElement;
-    if (target.id === "irreversible-confirm" && currentCard) {
-      confirmedIrreversible = target.checked;
-      screen.innerHTML = renderCardMarkup(currentCard, confirmedIrreversible, !isFallbackMode);
     }
   });
 

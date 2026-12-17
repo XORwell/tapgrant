@@ -11,11 +11,19 @@ import {
 
 export interface DemoScenario {
   id: string;
+  emoji: string;
+  actionLabel: string;
+  pillText: string;
+  phoneRiskLabel: "Irreversible" | "Costly" | "Reversible";
+  phoneRiskRank: RevRank;
   badge: string;
   badgeRank: RevRank | "compare";
   shortTitle: string;
   title: string;
   subtitle: string;
+  phoneSummary: string;
+  phoneBullets: readonly string[];
+  allowButtonLabel: string;
   appName: string;
   appDomain: string;
   clientId: string;
@@ -31,73 +39,98 @@ export interface DemoScenario {
   effects: Effect[];
   rpcToolName: string;
   rpcParams: Record<string, unknown>;
-  /** True when the phone UI should display an explicit irreversible warning + confirmation checkbox. */
+  /** True for high-risk irreversible actions. */
   requireIrreversibleConfirm?: boolean;
-  /** Optional simulated token extras returned by onApprove. */
+  /** Simulated token extras returned by onApprove. */
   tokenExtras: Record<string, unknown>;
 }
 
 export const DEMO_SCENARIOS: readonly DemoScenario[] = [
   {
-    id: "reversible-issues",
-    badge: "R · Reversible",
-    badgeRank: "R",
-    shortTitle: "Triage GitHub issues",
-    title: "Triage open GitHub issues & draft 3 labels",
-    subtitle: "Low-risk read + reversible label updates",
-    appName: "RepoPilot",
-    appDomain: "code.example",
-    clientId: "repopilot-agent",
-    actorLabel: "RepoPilot AI Agent",
-    actorDetail: "MCP tool call · session #418",
-    scope: "issues:read labels:write",
-    resource: "https://code.example/mcp",
-    purpose: "connect",
-    policyLabel: "Policy.linkOnly() · single_use link",
+    id: "irreversible-refund",
+    emoji: "💸",
+    actionLabel: "Refund €1,450 via Stripe",
+    pillText: "Irreversible",
+    phoneRiskLabel: "Irreversible",
+    phoneRiskRank: "I",
+    badge: "Irreversible",
+    badgeRank: "I",
+    shortTitle: "Refund €1,450 via Stripe",
+    title: "Refund €1,450 via Stripe",
+    subtitle: "External financial transfer — cannot be undone",
+    phoneSummary: "BillingOps AI Agent wants to refund invoice #INV-2026-8841 to Acme GmbH.",
+    phoneBullets: [
+      "Transfers €1,450.00 back to the customer's card — cannot be undone",
+      "Emails the final credit note PDF to billing@acme-customer.example",
+    ],
+    allowButtonLabel: "Allow Refund (€1,450)",
+    appName: "BillingOps",
+    appDomain: "billing.example",
+    clientId: "billing-ops-agent",
+    actorLabel: "BillingOps AI Agent",
+    actorDetail: "Step-up approval · external payout",
+    scope: "refunds:create",
+    resource: "https://billing.example/refunds/ch_3Qx92K",
+    purpose: "step_up",
+    policyLabel: "Policy.stepUp() · single_use · 300s TTL",
     createPolicy: () =>
       new Policy({
         linkMode: "single_use",
         codeMode: "none",
         bindBrowser: true,
-        expiresIn: 600,
+        expiresIn: 300,
         interval: 2,
         slowerIntervalStep: 3,
       }),
-    summary: "Scan untriaged issues in acme/api-gateway and apply suggested priority labels to 3 tickets.",
+    summary: "Refund €1,450.00 to Acme GmbH (invoice #INV-2026-8841) and email the credit note.",
     effects: [
       {
-        id: "eff_read_issues",
-        title: "Read open issues in acme/api-gateway",
-        description: "Read-only query across 42 open tickets — no code or secrets are accessed.",
-        rev: "R",
+        id: "eff_stripe_refund",
+        title: "Send €1,450.00 Stripe refund for charge ch_3Qx92K",
+        description: "Transfers funds back to the customer's card immediately. Cannot be recalled once settled.",
+        rev: "I",
       },
       {
-        id: "eff_apply_labels",
-        title: "Apply priority & component labels to 3 issues",
-        description: "Reversible metadata change; every label edit can be undone in one click.",
-        rev: "R",
+        id: "eff_credit_note",
+        title: "Email final credit note PDF to billing@acme-customer.example",
+        description: "Locks invoice #INV-2026-8841 in the accounting ledger and dispatches an external email.",
+        rev: "I",
       },
     ],
-    rpcToolName: "issues/triage_and_label",
+    rpcToolName: "stripe/create_refund",
     rpcParams: {
-      repo: "acme/api-gateway",
-      state: "open",
-      limit: 3,
-      apply_labels: ["triage", "p2-medium"],
+      charge_id: "ch_3Qx92K",
+      amount_eur: 1450.0,
+      invoice: "INV-2026-8841",
+      reason: "duplicate_charge",
+      irreversible: true,
     },
+    requireIrreversibleConfirm: true,
     tokenExtras: {
       token_type: "Bearer",
-      expires_in: 900,
-      allowed_tools: ["issues/list", "issues/add_labels"],
+      expires_in: 60,
+      one_shot: true,
+      step_up: true,
     },
   },
   {
     id: "costly-deploy",
-    badge: "C · Costly",
+    emoji: "🚀",
+    actionLabel: "Deploy to Staging ($4.50)",
+    pillText: "Costly",
+    phoneRiskLabel: "Costly",
+    phoneRiskRank: "C",
+    badge: "Costly",
     badgeRank: "C",
-    shortTitle: "Deploy staging ($4.50)",
-    title: "Trigger cloud build & deploy staging ($4.50)",
+    shortTitle: "Deploy to Staging ($4.50)",
+    title: "Deploy to Staging ($4.50)",
     subtitle: "Reversible write with metered compute spend",
+    phoneSummary: "Deploy Copilot wants to build and deploy release/v2.14 to staging.app.example.",
+    phoneBullets: [
+      "Replaces active staging revision with commit 9c4f2a1 (1-click rollback)",
+      "Estimated cloud build & preview spend: $4.50 (auto-stops after 4h)",
+    ],
+    allowButtonLabel: "Allow Deploy ($4.50)",
     appName: "CloudForge",
     appDomain: "cloud.example",
     clientId: "deploy-copilot-cli",
@@ -146,68 +179,87 @@ export const DEMO_SCENARIOS: readonly DemoScenario[] = [
     },
   },
   {
-    id: "irreversible-refund",
-    badge: "I · Irreversible",
-    badgeRank: "I",
-    shortTitle: "Issue €1,450 refund",
-    title: "Issue €1,450 customer refund via Stripe",
-    subtitle: "External financial transfer — cannot be undone",
-    appName: "BillingOps",
-    appDomain: "billing.example",
-    clientId: "billing-ops-agent",
-    actorLabel: "BillingOps AI Agent",
-    actorDetail: "Step-up approval · external payout",
-    scope: "refunds:create",
-    resource: "https://billing.example/refunds/ch_3Qx92K",
-    purpose: "step_up",
-    policyLabel: "Policy.stepUp() · strict 1-shot · 300s TTL",
+    id: "reversible-issues",
+    emoji: "🏷",
+    actionLabel: "Triage 3 GitHub Issues",
+    pillText: "Reversible",
+    phoneRiskLabel: "Reversible",
+    phoneRiskRank: "R",
+    badge: "Reversible",
+    badgeRank: "R",
+    shortTitle: "Triage 3 GitHub Issues",
+    title: "Triage 3 GitHub Issues",
+    subtitle: "Low-risk read + reversible label updates",
+    phoneSummary: "RepoPilot AI Agent wants to label 3 untriaged issues in acme/api-gateway.",
+    phoneBullets: [
+      "Reads 42 open tickets — no source code or secrets accessed",
+      "Adds priority labels to 3 issues (fully reversible in 1 click)",
+    ],
+    allowButtonLabel: "Allow",
+    appName: "RepoPilot",
+    appDomain: "code.example",
+    clientId: "repopilot-agent",
+    actorLabel: "RepoPilot AI Agent",
+    actorDetail: "MCP tool call · session #418",
+    scope: "issues:read labels:write",
+    resource: "https://code.example/mcp",
+    purpose: "connect",
+    policyLabel: "Policy.linkOnly() · single_use link",
     createPolicy: () =>
       new Policy({
         linkMode: "single_use",
         codeMode: "none",
         bindBrowser: true,
-        expiresIn: 300,
+        expiresIn: 600,
         interval: 2,
         slowerIntervalStep: 3,
       }),
-    summary: "Refund €1,450.00 to Acme GmbH (invoice #INV-2026-8841) and email the credit note.",
+    summary: "Scan untriaged issues in acme/api-gateway and apply suggested priority labels to 3 tickets.",
     effects: [
       {
-        id: "eff_stripe_refund",
-        title: "Send €1,450.00 Stripe refund for charge ch_3Qx92K",
-        description: "Transfers funds back to the customer's card immediately. Cannot be recalled once settled.",
-        rev: "I",
+        id: "eff_read_issues",
+        title: "Read open issues in acme/api-gateway",
+        description: "Read-only query across 42 open tickets — no code or secrets are accessed.",
+        rev: "R",
       },
       {
-        id: "eff_credit_note",
-        title: "Email final credit note PDF to billing@acme-customer.example",
-        description: "Locks invoice #INV-2026-8841 in the accounting ledger and dispatches an external email.",
-        rev: "I",
+        id: "eff_apply_labels",
+        title: "Apply priority & component labels to 3 issues",
+        description: "Reversible metadata change; every label edit can be undone in one click.",
+        rev: "R",
       },
     ],
-    rpcToolName: "stripe/create_refund",
+    rpcToolName: "issues/triage_and_label",
     rpcParams: {
-      charge_id: "ch_3Qx92K",
-      amount_eur: 1450.0,
-      invoice: "INV-2026-8841",
-      reason: "duplicate_charge",
-      irreversible: true,
+      repo: "acme/api-gateway",
+      state: "open",
+      limit: 3,
+      apply_labels: ["triage", "p2-medium"],
     },
-    requireIrreversibleConfirm: true,
     tokenExtras: {
       token_type: "Bearer",
-      expires_in: 60,
-      one_shot: true,
-      step_up: true,
+      expires_in: 900,
+      allowed_tools: ["issues/list", "issues/add_labels"],
     },
   },
   {
     id: "compare-device-flow",
-    badge: "Compare · Device Flow",
+    emoji: "🔗",
+    actionLabel: "Connect Cursor MCP",
+    pillText: "6-char code match",
+    phoneRiskLabel: "Reversible",
+    phoneRiskRank: "R",
+    badge: "6-char code match",
     badgeRank: "compare",
     shortTitle: "Connect Cursor MCP",
-    title: "Connect Cursor MCP assistant to Acme Workspace",
+    title: "Connect Cursor MCP",
     subtitle: "Visual 6-char code match — zero typing",
+    phoneSummary: "Cursor on your laptop wants to connect to Acme Workspace docs and tasks.",
+    phoneBullets: [
+      "Reads architecture docs & sprint specs — no static API keys needed",
+      "Creates and updates tasks on your sprint board (revocable anytime)",
+    ],
+    allowButtonLabel: "Allow Connection",
     appName: "Acme Workspace",
     appDomain: "workspace.example",
     clientId: "cursor-mcp",
