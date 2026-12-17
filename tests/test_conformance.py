@@ -115,6 +115,18 @@ def test_conformance_receipt_vectors() -> None:
         assert reparsed.digest() == vector["digest"]
 
 
+def test_conformance_preview_vectors() -> None:
+    """Preview rendering must be byte-identical across languages."""
+    from tapgrant.page import _escape
+    from tapgrant.preview import ApprovalPreview, render_preview_html
+
+    vectors = CONFORMANCE_DATA["preview_vectors"]
+    assert len(vectors) >= 1
+    for vector in vectors:
+        preview = ApprovalPreview.from_dict(vector["preview"])
+        assert render_preview_html(preview, _escape) == vector["expected_html"]
+
+
 @pytest.mark.parametrize("store_kind", ["memory", "sqlite"])
 @pytest.mark.parametrize(
     "scenario",

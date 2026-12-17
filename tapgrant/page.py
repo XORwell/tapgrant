@@ -5,10 +5,22 @@ from __future__ import annotations
 import html
 
 from .models import REV_LABELS, DeviceSession, Effect
+from .preview import ApprovalPreview, PreviewError, render_preview_html
 
 
 def _escape(value: str) -> str:
     return html.escape(str(value))
+
+
+def _preview_block(session: DeviceSession) -> str:
+    raw = session.meta.get("preview")
+    if not isinstance(raw, dict):
+        return ""
+    try:
+        preview = ApprovalPreview.from_dict(raw)
+    except PreviewError:
+        return ""
+    return render_preview_html(preview, _escape)
 
 
 def _effects_block(effects: list[Effect]) -> str:
@@ -66,6 +78,8 @@ def default_page(
         else:
             body_effects = f"<p>Scope: <code>{_escape(session.scope)}</code></p>"
 
+    preview_block = _preview_block(session)
+
     return f"""<!doctype html>
 <html lang="de">
 <head>
@@ -87,12 +101,24 @@ button.yes {{ background: #1d6b3a; color: #fff; border-color: #1d6b3a; }}
 .rank-C {{ background: #e0e7ff; color: #312e81; }}
 .rank-I {{ background: #ffedd5; color: #9a3412; }}
 input {{ font: inherit; }}
+.preview {{ border: 1px solid #ddd; border-radius: .5rem; padding: .7rem .9rem; margin: .5rem 0; }}
+.preview h2 {{ font-size: 1.05rem; margin: .2rem 0 .6rem; }}
+.preview .diff {{ border-collapse: collapse; width: 100%; font-size: .95rem; }}
+.preview .diff td, .preview .diff th {{ border: 1px solid #eee; padding: .3rem .5rem; text-align: left; vertical-align: top; }}
+.badge {{ display: inline-block; font-size: .75rem; font-weight: 700; border-radius: .3rem; padding: .1rem .4rem; }}
+.badge-added {{ background: #e3efe6; color: #14532d; }}
+.badge-modified {{ background: #e0e7ff; color: #312e81; }}
+.badge-removed {{ background: #fee2e2; color: #991b1b; }}
+.preview .disclosure {{ color: #9a3412; }}
+.preview .truncated {{ color: #555; font-size: .9rem; font-style: italic; }}
+.preview .declared {{ margin-top: .5rem; }}
 </style>
 </head>
 <body>
 <h1>{title}</h1>
 {greeting}
 {lead}
+{preview_block}
 {code_block}
 {body_effects}
 <p>Nur bestätigen, wenn du das gerade selbst gestartet hast.</p>

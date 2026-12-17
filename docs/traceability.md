@@ -3,7 +3,7 @@
 | Requirement | GitHub Issue | Implementation | Tests | Status |
 |-------------|--------------|----------------|-------|--------|
 | P0-01 Exact Action Binding | #11 | `tapgrant/action.py`, `ts/src/action.ts`, `core.start(action=...)`, `core.consume`/`consume`, `verify_action`/`verifyAction` | `tests/test_action.py`, `ts/test/action.test.ts`, `spec/conformance.json` (`action_vectors`, `action_scenarios`), `tests/test_conformance.py::test_conformance_action_vectors`, `::test_conformance_action_scenario` | Implemented |
-| P0-02 Approval Preview & Diff | #12 | — | — | Planned |
+| P0-02 Approval Preview & Diff | #12 | `tapgrant/preview.py`, `ts/src/preview.ts`, `core.start(preview=...)`, page rendering in `tapgrant/page.py` + `ts/src/page.ts` | `tests/test_preview.py`, `ts/test/preview.test.ts`, `spec/conformance.json` (`preview_vectors`), `tests/test_conformance.py::test_conformance_preview_vectors` | Implemented |
 | P0-03 Verifiable Approval Receipts | #13 | `tapgrant/receipt.py`, `ts/src/receipt.ts` (`issue_receipt`/`issueReceipt`, `verify_receipt`/`verifyReceipt`, `HmacSha256Provider`, `approver_reference_for`) | `tests/test_receipt.py`, `ts/test/receipt.test.ts`, `spec/conformance.json` (`receipt_vectors`), `tests/test_conformance.py::test_conformance_receipt_vectors` | Implemented |
 | P1-04 Lightweight Policy Engine | #14 | — | — | Planned |
 | P1-05 Agent Identity & Attribution | #16 | — | — | Planned |
@@ -37,3 +37,17 @@
 | No credentials or raw personal data (opaque approver reference) | `test_no_raw_personal_data` (Py), `never embeds raw personal data` (TS) |
 | Correlation ID for execution-log join | `correlation_id` field, issuance options |
 | Trust assumptions documented; no non-repudiation claims | `docs/adr/0002-approval-receipts.md` |
+
+## P0-02 acceptance criteria → verification
+
+| Criterion | Verification |
+|---|---|
+| Preview schema versioned | `PREVIEW_VERSION` in both runtimes; round-trip tests |
+| Verified vs declared distinction | `test_verified_declared_distinction` (Py), `distinguishes verified from declared` (TS) |
+| No HTML/JS injection from untrusted content | `test_xss_escaped_everywhere` (Py), `escapes XSS payloads in every field` (TS) |
+| Diff added/modified/removed + explicit truncation | `test_changes_capped_with_omission_count`, vector HTML contains all three change kinds + `(+3 weitere)` |
+| Byte-identical rendering across languages | `preview_vectors` in `spec/conformance.json` run by both suites |
+| Consistency with bound action (fail closed) | `TestBindingConsistency` (Py), `preview binding consistency` (TS) |
+| Configurable redaction | `TestRedaction` (Py), `preview redaction` (TS) |
+| Simple flows unchanged | `test_page_without_preview_unchanged`, malformed-preview fail-safe tests |
+| Five example scenarios | README "Approval previews" section |

@@ -38,6 +38,7 @@ from .models import (
     PollResult,
     SlowDown,
 )
+from .preview import ApprovalPreview
 from .store import DeviceStore
 
 # In-process fallback lock for custom DeviceStore implementations that do not
@@ -89,6 +90,7 @@ def start(
     purpose: GrantPurpose = "connect",
     summary: str | None = None,
     action: ActionDescriptor | None = None,
+    preview: ApprovalPreview | None = None,
 ) -> tuple[str, str, dict[str, Any]]:
     """Begin a new device authorization session.
 
@@ -128,6 +130,9 @@ def start(
     if action is not None:
         meta["action"] = action.to_dict()
         meta["action_digest"] = action.digest()
+    if preview is not None:
+        preview.check_binding(meta.get("action_digest"))
+        meta["preview"] = preview.capped().to_dict()
 
     session = DeviceSession(
         device_hash=_hash(device_code),

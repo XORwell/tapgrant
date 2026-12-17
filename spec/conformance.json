@@ -1262,5 +1262,54 @@
       "canonical": "{\"action_digest\":\"dbd00ecb9cbb3d8592d51aaa00dc5aa7159fa71e897929275ef9870154c3be27\",\"action_id\":\"act_01\",\"agent_reference\":\"agent-007\",\"approval_timestamp\":1700000100,\"approver_reference\":\"sha256:566e34e411cd13828c30111bb00435eb91ffa6821995e249fe71f8e082b1639c\",\"client_reference\":\"cli_1\",\"correlation_id\":\"corr_123\",\"decision\":\"approved\",\"expiration_timestamp\":1700000400,\"policy_reference\":\"pol_stepup\",\"receipt_id\":\"tgr_test1\",\"resource\":\"https://example.com/mcp\",\"version\":1}",
       "digest": "68d03d4ecb111b4eb7a4c4a55828b196b75af0e034d55693163af821e3eafc8a"
     }
+  ],
+  "preview_vectors": [
+    {
+      "preview": {
+        "version": 1,
+        "title": "Bewerbung an Acme senden",
+        "target": "jobs@acme.example <script>alert(1)</script>",
+        "amount_minor": 5000,
+        "currency": "EUR",
+        "external_disclosure": true,
+        "consequences": [
+          "Wird als gesendet markiert",
+          "Nachricht verlässt dein System"
+        ],
+        "changes": [
+          {
+            "field": "status",
+            "change": "modified",
+            "before": "draft",
+            "after": "sent"
+          },
+          {
+            "field": "note",
+            "change": "added",
+            "after": "übermittelt"
+          },
+          {
+            "field": "draft_flag",
+            "change": "removed",
+            "before": "true"
+          }
+        ],
+        "attachments": [
+          {
+            "name": "cv.pdf",
+            "content_type": "application/pdf",
+            "size_bytes": 102400
+          }
+        ],
+        "declared": {
+          "agent_note": "Sieht gut aus! <b>Vertrau mir</b>",
+          "confidence": "high"
+        },
+        "truncated": {
+          "changes": 3
+        }
+      },
+      "expected_html": "<section class=\"preview\" aria-label=\"Aktionsvorschau\">\n<h2>Bewerbung an Acme senden</h2>\n<div class=\"verified\">\n<p class=\"target\">Empfänger/Ziel: <strong>jobs@acme.example &lt;script&gt;alert(1)&lt;/script&gt;</strong></p>\n<p class=\"amount\">Betrag: <strong>50,00 EUR</strong></p>\n<p class=\"disclosure\"><strong>Diese Aktion gibt Daten nach außen weiter.</strong></p>\n<table class=\"diff\"><thead><tr><th>Feld</th><th>Vorher</th><th>Nachher</th></tr></thead><tbody>\n<tr class=\"change-modified\"><td>status</td><td>draft</td><td>sent</td><td><span class=\"badge badge-modified\">modified</span></td></tr>\n<tr class=\"change-added\"><td>note</td><td>—</td><td>übermittelt</td><td><span class=\"badge badge-added\">added</span></td></tr>\n<tr class=\"change-removed\"><td>draft_flag</td><td>true</td><td>—</td><td><span class=\"badge badge-removed\">removed</span></td></tr>\n</tbody></table>\n<ul class=\"attachments\">\n<li>cv.pdf [application/pdf] (102400 B)</li>\n</ul>\n<ul class=\"consequences\">\n<li>Wird als gesendet markiert</li>\n<li>Nachricht verlässt dein System</li>\n</ul>\n</div>\n<details class=\"declared\"><summary>Angaben des Agenten (nicht geprüft)</summary><dl>\n<dt>agent_note</dt><dd>Sieht gut aus! &lt;b&gt;Vertrau mir&lt;/b&gt;</dd>\n<dt>confidence</dt><dd>high</dd>\n</dl></details>\n<p class=\"truncated\">Aus Platzgründen ausgeblendet: changes (+3 weitere)</p>\n</section>"
+    }
   ]
 }

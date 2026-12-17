@@ -694,6 +694,37 @@ assert verify_receipt(receipt.to_dict(), HmacSha256Provider(verification_key))
 
 Receipts bind to the exact approved action via `action_digest` (see above) and contain no tokens, secrets or raw personal data. They record **authorization decisions only** — they do not prove execution and provide no non-repudiation; see [`docs/adr/0002-approval-receipts.md`](docs/adr/0002-approval-receipts.md) for the full trust model.
 
+## Approval previews
+
+Attach a structured **preview** so users see exactly what they approve — with application-verified fields visually separated from unverified agent-provided text, safe escaping of all untrusted content, size caps with explicit truncation notes, and optional redaction:
+
+```python
+from tapgrant import ApprovalPreview, FieldChange, Attachment, start
+
+preview = ApprovalPreview(
+    title="Bewerbung an Acme senden",
+    target="jobs@acme.example",
+    external_disclosure=True,
+    changes=[FieldChange(field="status", change="modified", before="draft", after="sent")],
+    attachments=[Attachment(name="cv.pdf", content_type="application/pdf", size_bytes=102400)],
+    consequences=["Wird als gesendet markiert"],
+    declared={"agent_note": "Sieht gut aus!"},  # rendered as "not verified"
+)
+start(..., action=action, preview=preview)  # digest consistency enforced
+```
+
+Money uses integer minor units plus an ISO 4217 currency (no floats): `amount_minor=5000, currency="EUR"` renders as `50,00 EUR`. `preview.redact(["target", "amount"])` returns a redacted copy to apply server-side.
+
+Reference preview payloads for the five canonical scenarios:
+
+1. **Send an email** — `target` = recipient, `attachments` = file metadata, `external_disclosure=True`.
+2. **Submit a job application** — `changes`: `status: draft → sent`; `declared`: agent's cover-letter summary (unverified).
+3. **Modify a database record** — `changes`: added/modified/removed fields with before/after values.
+4. **Delete a resource** — `changes`: `removed` entries; `consequences` state the irreversibility.
+5. **Approve a payment** — `amount_minor` + `currency`, `target` = payee, `external_disclosure` as applicable.
+
+See [`docs/adr/0003-approval-previews.md`](docs/adr/0003-approval-previews.md).
+
 ## Endpoints
 
 | Method | Path | Purpose |
