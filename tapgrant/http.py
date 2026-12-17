@@ -6,6 +6,7 @@ import hmac
 import json
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -20,6 +21,7 @@ from ._spec import (
     GRANT_PURPOSES,
     SECURITY_HEADERS,
 )
+from .events import EventSink, create_event, emit_event
 from .models import (
     Approved,
     Denied,
@@ -82,7 +84,11 @@ PageFn = Callable[[DeviceSession, str | None, dict[str, Any], str], str]
 
 
 class TapGrant:
-    """Plug-and-play device authorization component."""
+    """Plug-and-play device authorization component.
+
+    Optional audit sinks run inline. Sink exceptions propagate to the request
+    caller; already-persisted session or decision state is not rolled back.
+    """
 
     def __init__(
         self,
@@ -97,6 +103,7 @@ class TapGrant:
         max_code_attempts: int = MAX_USER_CODE_ATTEMPTS,
         cookie_secure: bool = True,
         login_url: str | None = None,
+        event_sink: EventSink | None = None,
     ) -> None:
         self.store = store
         self.policy = policy
@@ -110,10 +117,39 @@ class TapGrant:
         self.max_code_attempts = max(1, max_code_attempts)
         self.cookie_secure = cookie_secure
         self.login_url = login_url or None
+        self.event_sink = event_sink
         self._state_lock = threading.Lock()
         self._in_flight: set[str] = set()
         self._code_failures: dict[str, list[float]] = {}
         self._last_expire: float = 0.0
+
+    def _correlation_id(self, session: DeviceSession) -> str:
+        """Return and persist the session UUID used to correlate audit events."""
+        correlation_id = session.meta.get("correlation_id")
+        if not isinstance(correlation_id, str):
+            correlation_id = str(uuid.uuid4())
+            session.meta["correlation_id"] = correlation_id
+            updated = self.store.update(session)
+            if updated is False:
+                raise RuntimeError("could not persist audit correlation id")
+        return correlation_id
+
+    @staticmethod
+    def _event_attributes(session: DeviceSession) -> dict[str, str]:
+        digest = session.meta.get("action_digest")
+        return {"action_digest": digest} if isinstance(digest, str) else {}
+
+    def _emit(self, event_type: str, session: DeviceSession, **attributes: Any) -> None:
+        if self.event_sink is None:
+            return
+        emit_event(
+            create_event(
+                event_type,
+                correlation_id=self._correlation_id(session),
+                attributes=attributes,
+            ),
+            self.event_sink,
+        )
 
     def _cookie(self, value: str = "", max_age: int | None = None) -> str:
         secure_attr = "; Secure" if self.cookie_secure else ""
@@ -309,7 +345,7 @@ class TapGrant:
 
         self._maybe_expire()
         try:
-            _, _, response = core.start(
+            device_code, _, response = core.start(
                 self.store,
                 self.policy,
                 client_id=client_id,
@@ -322,6 +358,12 @@ class TapGrant:
             )
         except StoreFullError:
             return self._json_error("slow_down", "too many active device sessions", 429)
+
+        if self.event_sink is not None:
+            session = self.store.get_by_device_hash(core._hash(device_code))
+            if session is not None:
+                self._emit("session_created", session, purpose=purpose)
+                self._emit("approval_requested", session, purpose=purpose)
 
         if self.code_mode == "none":
             response.pop("user_code", None)
@@ -398,6 +440,7 @@ class TapGrant:
 
         person_id, person_data = person
         html = self.render_page(session, person_id, person_data, self.code_mode)
+        self._emit("approval_viewed", session)
         return Response(
             status=200,
             body=html,
@@ -463,6 +506,13 @@ class TapGrant:
                 if not entered or not hmac.compare_digest(entered, expected):
                     locked = self._record_session_code_failure(session)
                     if locked:
+                        denied_session = self.store.get_by_device_hash(session.device_hash)
+                        if denied_session is not None and denied_session.state == DeviceState.DENIED:
+                            self._emit(
+                                "approval_denied",
+                                denied_session,
+                                **self._event_attributes(denied_session),
+                            )
                         return Response(
                             status=429,
                             body="too many failed user code attempts",
@@ -486,6 +536,7 @@ class TapGrant:
                         headers={**_PLAIN_HEADERS, "Set-Cookie": self._cookie("")},
                         content_type="text/plain",
                     )
+                self._emit("approval_denied", session, **self._event_attributes(session))
                 return Response(
                     status=200,
                     body=page.denied_page(),
@@ -512,6 +563,7 @@ class TapGrant:
                     headers={**_PLAIN_HEADERS, "Set-Cookie": self._cookie("")},
                     content_type="text/plain",
                 )
+            self._emit("approval_granted", current, **self._event_attributes(current))
             html = page.approved_page(current)
             return Response(
                 status=200,
@@ -529,7 +581,37 @@ class TapGrant:
         if not device_code or not client_id:
             return self._json_error("invalid_request", "device_code and client_id are required", 400)
 
+        audit_session = None
+        if self.event_sink is not None:
+            candidate = self.store.get_by_device_hash(core._hash(device_code))
+            if candidate is not None and hmac.compare_digest(candidate.client_id, client_id):
+                self._correlation_id(candidate)
+                audit_session = candidate
+
         result = core.poll(self.store, device_code, client_id)
+        if audit_session is not None:
+            if isinstance(result, Approved):
+                self._emit(
+                    "authorization_consumed",
+                    audit_session,
+                    result="consumed",
+                    **self._event_attributes(audit_session),
+                )
+            elif isinstance(result, Expired):
+                self._emit("approval_expired", audit_session, **self._event_attributes(audit_session))
+                self._emit(
+                    "authorization_consumed",
+                    audit_session,
+                    result="rejected",
+                    **self._event_attributes(audit_session),
+                )
+            elif isinstance(result, Denied):
+                self._emit(
+                    "authorization_consumed",
+                    audit_session,
+                    result="rejected",
+                    **self._event_attributes(audit_session),
+                )
         if isinstance(result, Approved):
             return Response(
                 status=200,

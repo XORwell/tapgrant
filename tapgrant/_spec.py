@@ -27,7 +27,7 @@ DEFAULT_QUERY_PARAM: str = "c"
 
 ACTION_DESCRIPTOR_VERSION: int = 1
 ACTION_DESCRIPTOR_REQUIRED: tuple[str, ...] = ("action_id", "action_type", "operation", "client_id", "resource")
-ACTION_DESCRIPTOR_OPTIONAL: tuple[str, ...] = ("agent_id", "target", "payload_digest", "expires_at")
+ACTION_DESCRIPTOR_OPTIONAL: tuple[str, ...] = ("agent_id", "identity", "target", "payload_digest", "expires_at")
 
 LINK_MODES: tuple[str, ...] = ("single_use", "multi_use", "none")
 CODE_MODES: tuple[str, ...] = ("none", "compare_only", "type_in")

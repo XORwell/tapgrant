@@ -29,6 +29,7 @@ from ._spec import (
     ACTION_DESCRIPTOR_REQUIRED,
     ACTION_DESCRIPTOR_VERSION,
 )
+from .identity import IdentityMetadata
 
 
 class ActionBindingError(ValueError):
@@ -101,6 +102,7 @@ class ActionDescriptor:
     created_at: int = 0
     expires_at: int | None = None
     version: int = ACTION_DESCRIPTOR_VERSION
+    identity: IdentityMetadata | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -116,6 +118,8 @@ class ActionDescriptor:
         }
         if self.agent_id is not None:
             data["agent_id"] = self.agent_id
+        if self.identity is not None:
+            data["identity"] = self.identity.to_dict()
         if self.target is not None:
             data["target"] = self.target
         if self.payload_digest is not None:
@@ -140,6 +144,7 @@ class ActionDescriptor:
             if k
             not in (
                 "version",
+                "identity",
                 "parameters",
                 "effects",
                 "created_at",
@@ -168,6 +173,11 @@ class ActionDescriptor:
             client_id=str(data["client_id"]),
             resource=str(data["resource"]),
             agent_id=str(data["agent_id"]) if data.get("agent_id") is not None else None,
+            identity=(
+                IdentityMetadata.from_dict(data["identity"])
+                if data.get("identity") is not None
+                else None
+            ),
             target=str(data["target"]) if data.get("target") is not None else None,
             parameters=parameters,
             payload_digest=(str(data["payload_digest"]) if data.get("payload_digest") is not None else None),

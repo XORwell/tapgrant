@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 
+from .identity import IdentityError, IdentityMetadata
 from .models import REV_LABELS, DeviceSession, Effect
 from .preview import ApprovalPreview, PreviewError, render_preview_html
 
@@ -44,6 +45,47 @@ def _effects_block(effects: list[Effect]) -> str:
     return "\n".join(parts)
 
 
+def _identity_block(session: DeviceSession) -> str:
+    action = session.meta.get("action")
+    raw = action.get("identity") if isinstance(action, dict) else None
+    if raw is None:
+        return ""
+    try:
+        identity = IdentityMetadata.from_dict(raw)
+    except IdentityError:
+        return ""
+    rows = []
+    for label, field_name in (
+        ("Agent ID", "agent_id"),
+        ("Agent name", "agent_name"),
+        ("Agent version", "agent_version"),
+        ("Agent provider", "agent_provider"),
+        ("Client ID", "client_id"),
+        ("Instance ID", "instance_id"),
+        ("Initiating user", "initiating_user"),
+        ("Delegation chain", "delegation_chain"),
+    ):
+        value = getattr(identity, field_name)
+        if value is not None:
+            text = " → ".join(value) if field_name == "delegation_chain" else value
+            rows.append(f"<dt>{label}</dt><dd>{_escape(text)}</dd>")
+    assurance = (
+        "Authenticated (asserted by the application; not independently verified by TapGrant)"
+        if identity.identity_assurance == "authenticated"
+        else "Self-declared"
+    )
+    return (
+        '<section class="identity"><h2>Agent identity</h2>'
+        '<div class="declared"><strong>Session context</strong>'
+        f'<p>Bound client from authorization request: {_escape(session.client_id)}</p></div>'
+        '<h3>Agent-provided metadata</h3>'
+        '<p class="soft">Identity metadata supplied by the application; verify it with the application '
+        "if needed.</p><dl>"
+        + "".join(rows)
+        + f'<dt>Assurance</dt><dd>{_escape(assurance)}</dd></dl></section>'
+    )
+
+
 def default_page(
     session: DeviceSession,
     person_id: str | None,
@@ -79,6 +121,7 @@ def default_page(
             body_effects = f"<p>Scope: <code>{_escape(session.scope)}</code></p>"
 
     preview_block = _preview_block(session)
+    identity_block = _identity_block(session)
 
     return f"""<!doctype html>
 <html lang="de">
@@ -112,6 +155,11 @@ input {{ font: inherit; }}
 .preview .disclosure {{ color: #9a3412; }}
 .preview .truncated {{ color: #555; font-size: .9rem; font-style: italic; }}
 .preview .declared {{ margin-top: .5rem; }}
+.identity {{ border: 1px solid #ddd; border-radius: .5rem; padding: .7rem .9rem; margin: .5rem 0; }}
+.identity h2 {{ font-size: 1.05rem; margin: .2rem 0 .6rem; }}
+.identity dl {{ display: grid; grid-template-columns: max-content 1fr; gap: .25rem .7rem; margin: 0; }}
+.identity dt {{ font-weight: 700; }}
+.identity dd {{ margin: 0; overflow-wrap: anywhere; }}
 </style>
 </head>
 <body>
@@ -119,6 +167,7 @@ input {{ font: inherit; }}
 {greeting}
 {lead}
 {preview_block}
+{identity_block}
 {code_block}
 {body_effects}
 <p>Nur bestätigen, wenn du das gerade selbst gestartet hast.</p>

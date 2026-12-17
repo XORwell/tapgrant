@@ -13,6 +13,7 @@ import {
   type PageDetails,
 } from "./models.ts";
 import { PreviewError, previewFromDict, renderPreviewHtml } from "./preview.ts";
+import { IdentityError, identityFromDict } from "./identity.ts";
 
 function renderPreviewBlock(session: DeviceSession): string {
   const raw = session.meta["preview"];
@@ -27,6 +28,49 @@ function renderPreviewBlock(session: DeviceSession): string {
     }
     throw error;
   }
+}
+
+function renderIdentityBlock(session: DeviceSession): string {
+  const action = session.meta["action"];
+  const raw = typeof action === "object" && action !== null && !Array.isArray(action)
+    ? (action as Record<string, unknown>)["identity"]
+    : undefined;
+  if (raw === undefined || raw === null) return "";
+  let identity;
+  try {
+    identity = identityFromDict(raw);
+  } catch (error) {
+    if (error instanceof IdentityError) return "";
+    throw error;
+  }
+  const labels: [string, keyof typeof identity][] = [
+    ["Agent ID", "agent_id"],
+    ["Agent name", "agent_name"],
+    ["Agent version", "agent_version"],
+    ["Agent provider", "agent_provider"],
+    ["Client ID", "client_id"],
+    ["Instance ID", "instance_id"],
+    ["Initiating user", "initiating_user"],
+    ["Delegation chain", "delegation_chain"],
+  ];
+  const rows = labels.flatMap(([label, key]) => {
+    const value = identity[key];
+    if (value === undefined) return [];
+    const text = Array.isArray(value) ? value.join(" → ") : value;
+    return [`<dt>${label}</dt><dd>${escapeHtml(text)}</dd>`];
+  });
+  const assurance = identity.identity_assurance === "authenticated"
+    ? "Authenticated (asserted by the application; not independently verified by TapGrant)"
+    : "Self-declared";
+  return (
+    '<section class="identity"><h2>Agent identity</h2>' +
+    '<div class="declared"><strong>Session context</strong>' +
+    `<p>Bound client from authorization request: ${escapeHtml(session.clientId)}</p></div>` +
+    '<h3>Agent-provided metadata</h3>' +
+    '<p class="soft">Identity metadata supplied by the application; verify it with the application if needed.</p><dl>' +
+    rows.join("") +
+    `<dt>Assurance</dt><dd>${escapeHtml(assurance)}</dd></dl></section>`
+  );
 }
 
 /**
@@ -118,6 +162,7 @@ export function renderApprovalPage(details: PageDetails): string {
 
   const pageTitle = purpose === "step_up" ? title : "Zugriff erlauben";
   const previewBlock = renderPreviewBlock(session);
+  const identityBlock = renderIdentityBlock(session);
 
   return `<!doctype html>
 <html lang="de">
@@ -151,6 +196,11 @@ input { font: inherit; }
 .preview .disclosure { color: #9a3412; }
 .preview .truncated { color: #555; font-size: .9rem; font-style: italic; }
 .preview .declared { margin-top: .5rem; }
+.identity { border: 1px solid #ddd; border-radius: .5rem; padding: .7rem .9rem; margin: .5rem 0; }
+.identity h2 { font-size: 1.05rem; margin: .2rem 0 .6rem; }
+.identity dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem .7rem; margin: 0; }
+.identity dt { font-weight: 700; }
+.identity dd { margin: 0; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -158,6 +208,7 @@ input { font: inherit; }
 ${greeting}
 ${lead}
 ${previewBlock}
+${identityBlock}
 ${codeBlock}
 ${bodyEffects}
 <p>Nur bestätigen, wenn du das gerade selbst gestartet hast.</p>

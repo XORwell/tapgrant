@@ -4,6 +4,7 @@ from . import guide, proxy, qr
 from .action import ActionBindingError, ActionDescriptor, action_digest, canonicalize, payload_sha256
 from .core import approve, consume, deny, get_seated, make_user_code, open_link, poll, start, verify_action
 from .http import TapGrant
+from .identity import IdentityError, IdentityMetadata
 from .models import (
     REV_LABELS,
     ActionMismatch,
@@ -19,6 +20,15 @@ from .models import (
     SlowDown,
 )
 from .preview import ApprovalPreview, Attachment, FieldChange, PreviewError, format_amount
+from .policy_engine import Decision, PolicyDecision, evaluate_policy
+from .events import (
+    AuditEvent,
+    CallbackSink,
+    EventValidationError,
+    JsonlSink,
+    create_event,
+    emit_event,
+)
 from .receipt import (
     HmacSha256Provider,
     Receipt,
@@ -37,19 +47,25 @@ __all__ = [
     "ActionMismatch",
     "Approved",
     "AtomicDeviceStore",
+    "AuditEvent",
     "Attachment",
     "Denied",
     "DeviceSession",
     "DeviceState",
     "DeviceStore",
+    "Decision",
     "Effect",
+    "EventValidationError",
     "Expired",
     "FieldChange",
     "HmacSha256Provider",
+    "IdentityError",
+    "IdentityMetadata",
     "InvalidGrant",
     "MemoryStore",
     "Pending",
     "Policy",
+    "PolicyDecision",
     "ApprovalPreview",
     "PreviewError",
     "Receipt",
@@ -58,12 +74,17 @@ __all__ = [
     "SlowDown",
     "StoreFullError",
     "TapGrant",
+    "CallbackSink",
+    "JsonlSink",
     "action_digest",
     "approve",
     "approver_reference_for",
     "canonicalize",
     "consume",
+    "create_event",
     "deny",
+    "emit_event",
+    "evaluate_policy",
     "format_amount",
     "get_seated",
     "guide",

@@ -23,8 +23,24 @@
   "action_descriptor": {
     "version": 1,
     "required_fields": ["action_id", "action_type", "operation", "client_id", "resource"],
-    "optional_fields": ["agent_id", "target", "payload_digest", "expires_at"],
+    "optional_fields": ["agent_id", "identity", "target", "payload_digest", "expires_at"],
     "canonicalization": "RFC 8785 (JCS) restricted subset: no floats; object keys sorted by Unicode code point; monetary values as integer minor units plus currency string"
+  },
+  "agent_identity": {
+    "fields": [
+      "agent_id",
+      "agent_name",
+      "agent_version",
+      "agent_provider",
+      "client_id",
+      "instance_id",
+      "initiating_user",
+      "delegation_chain",
+      "identity_assurance"
+    ],
+    "identity_assurance": ["self_declared", "authenticated"],
+    "default_identity_assurance": "self_declared",
+    "trust_note": "authenticated is an application assertion; TapGrant does not independently verify identity"
   },
   "enums": {
     "link_modes": ["single_use", "multi_use", "none"],
