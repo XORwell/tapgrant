@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 # Keep the example runnable directly from a source checkout without installation.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tapgrant import MemoryStore, Policy, core
+from tapgrant import ApprovalPreview, MemoryStore, Policy, core
 from tapgrant.mcp import MCPApprovalGate, MCPApprovalRequest, requires_approval
 
 store = MemoryStore()
@@ -57,18 +57,46 @@ gate = MCPApprovalGate(
 )
 
 
-@requires_approval(gate, effect="R", operation="list_documents")
+def list_preview(_arguments):
+    return ApprovalPreview(
+        title="List documents",
+        target="Document collection",
+        consequences=["Read document metadata"],
+    )
+
+
+def draft_preview(arguments):
+    document_id = str(arguments.get("document_id", ""))
+    text = str(arguments.get("text", ""))
+    return ApprovalPreview(
+        title="Update draft",
+        target=document_id,
+        declared={"Proposed draft text": text},
+    )
+
+
+def send_preview(arguments):
+    document_id = str(arguments.get("document_id", ""))
+    return ApprovalPreview(
+        title="Send document",
+        target=document_id,
+        consequences=["Send this document to its configured recipient"],
+        external_disclosure=True,
+    )
+
+
+@requires_approval(gate, effect="R", operation="list_documents", preview=list_preview)
 async def list_documents() -> list[dict[str, str]]:
     return [{"id": key, "title": value["title"]} for key, value in documents.items()]
 
 
-@requires_approval(gate, effect="C", operation="update_draft")
+@requires_approval(gate, effect="C", operation="update_draft", preview=draft_preview)
 async def update_draft(document_id: str, text: str) -> dict[str, str]:
     documents[document_id]["draft"] = text
     return {"document_id": document_id, "status": "draft_updated"}
 
 
-@requires_approval(gate, effect="I", operation="send_document")
+@requires_approval(gate, effect="I", operation="send_document", preview=send_preview)
 async def send_document(document_id: str) -> dict[str, str]:
     documents[document_id]["sent"] = True
     return {"document_id": document_id, "status": "sent"}

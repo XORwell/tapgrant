@@ -123,15 +123,16 @@ class TapGrant:
         self._code_failures: dict[str, list[float]] = {}
         self._last_expire: float = 0.0
 
-    def _correlation_id(self, session: DeviceSession) -> str:
+    def _correlation_id(self, session: DeviceSession, *, persist: bool = True) -> str:
         """Return and persist the session UUID used to correlate audit events."""
         correlation_id = session.meta.get("correlation_id")
         if not isinstance(correlation_id, str):
             correlation_id = str(uuid.uuid4())
             session.meta["correlation_id"] = correlation_id
-            updated = self.store.update(session)
-            if updated is False:
-                raise RuntimeError("could not persist audit correlation id")
+            if persist:
+                updated = self.store.update(session)
+                if updated is False:
+                    raise RuntimeError("could not persist audit correlation id")
         return correlation_id
 
     @staticmethod
@@ -139,13 +140,20 @@ class TapGrant:
         digest = session.meta.get("action_digest")
         return {"action_digest": digest} if isinstance(digest, str) else {}
 
-    def _emit(self, event_type: str, session: DeviceSession, **attributes: Any) -> None:
+    def _emit(
+        self,
+        event_type: str,
+        session: DeviceSession,
+        *,
+        persist_correlation: bool = True,
+        **attributes: Any,
+    ) -> None:
         if self.event_sink is None:
             return
         emit_event(
             create_event(
                 event_type,
-                correlation_id=self._correlation_id(session),
+                correlation_id=self._correlation_id(session, persist=persist_correlation),
                 attributes=attributes,
             ),
             self.event_sink,
@@ -221,10 +229,22 @@ class TapGrant:
     def _maybe_expire(self) -> None:
         now_mono = time.monotonic()
         with self._state_lock:
-            if now_mono - self._last_expire < EXPIRE_SWEEP_INTERVAL_S:
+            if self.event_sink is None and now_mono - self._last_expire < EXPIRE_SWEEP_INTERVAL_S:
                 return
             self._last_expire = now_mono
-        self.store.expire_old(core._now())
+        now = core._now()
+        expire_with_sessions = getattr(self.store, "expire_old_with_sessions", None)
+        if self.event_sink is not None and callable(expire_with_sessions):
+            for session in expire_with_sessions(now):
+                if session.state != DeviceState.DENIED:
+                    self._emit(
+                        "approval_expired",
+                        session,
+                        persist_correlation=False,
+                        **self._event_attributes(session),
+                    )
+        else:
+            self.store.expire_old(now)
 
     def _is_person_code_locked(self, person_id: str) -> bool:
         cutoff = time.monotonic() - CODE_FAILURE_WINDOW_S

@@ -179,7 +179,9 @@ def _attributes(action: Any, context: Any) -> dict[str, Any] | None:
             if name in parameters:
                 attributes[name] = parameters[name]
     for name, value in context.items():
-        if name == "rci_class" and value not in {"R", "C", "I"}:
+        if name == "rci_class" and (
+            not isinstance(value, str) or value not in {"R", "C", "I"}
+        ):
             continue
         if name == "external_disclosure" and not isinstance(value, bool):
             continue

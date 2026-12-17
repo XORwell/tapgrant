@@ -162,3 +162,22 @@ def test_events_are_opt_in_and_sink_failure_propagates_after_state_change():
     persisted = failure_store.get_by_device_hash(core._hash(failure_started["device_code"]))
     assert persisted is not None
     assert persisted.state == DeviceState.APPROVED
+
+
+def test_expiration_sweep_emits_event_before_removing_a_session():
+    store = MemoryStore()
+    events = []
+    tapgrant = _client(store, events.append)
+    started = _start(tapgrant)
+    session = store.get_by_device_hash(core._hash(started["device_code"]))
+    assert session is not None
+    correlation_id = session.meta["correlation_id"]
+    session.until = 0
+    store.update(session)
+
+    _start(tapgrant)
+
+    assert store.get_by_device_hash(core._hash(started["device_code"])) is None
+    expired = [event for event in events if event.event_type == "approval_expired"]
+    assert len(expired) == 1
+    assert expired[0].correlation_id == correlation_id

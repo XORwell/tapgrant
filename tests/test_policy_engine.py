@@ -74,6 +74,7 @@ def test_missing_or_unknown_classification_falls_back_to_approval():
 
     missing = evaluate_policy(ACTION, policy)
     unknown = evaluate_policy(ACTION, policy, context={"rci_class": "unknown"})
+    malformed = evaluate_policy(ACTION, policy, context={"rci_class": []})
     unknown_attribute = evaluate_policy(
         ACTION,
         {"rules": [{"id": "bad-attr", "when": {"mystery": True}, "decision": "ALLOW"}]},
@@ -82,6 +83,7 @@ def test_missing_or_unknown_classification_falls_back_to_approval():
     assert missing.decision is Decision.REQUIRE_APPROVAL
     assert missing.trace == ("irreversible:not_matched", "default:require_approval")
     assert unknown.decision is Decision.REQUIRE_APPROVAL
+    assert malformed.decision is Decision.REQUIRE_APPROVAL
     assert unknown_attribute.decision is Decision.DENY
 
 

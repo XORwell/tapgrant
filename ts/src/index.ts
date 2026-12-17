@@ -148,6 +148,7 @@ export {
   type MCPApprovalStatus,
   type MCPApprovalGateOptions,
   type MCPRank,
+  type MCPPreviewFactory,
 } from "./mcp.ts";
 export {
   CODE_FAILURE_WINDOW_S,

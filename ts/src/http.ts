@@ -256,16 +256,18 @@ export class TapGrant {
     this.nowFn = options.now ?? currentTimestamp;
   }
 
-  private async correlationId(session: DeviceSession): Promise<string> {
+  private async correlationId(session: DeviceSession, persist = true): Promise<string> {
     const saved = session.meta["correlation_id"];
     if (typeof saved === "string") {
       return saved;
     }
     const correlationId = crypto.randomUUID();
     session.meta["correlation_id"] = correlationId;
-    const updated = await this.store.update(session);
-    if (updated === false) {
-      throw new Error("could not persist audit correlation id");
+    if (persist) {
+      const updated = await this.store.update(session);
+      if (updated === false) {
+        throw new Error("could not persist audit correlation id");
+      }
     }
     return correlationId;
   }
@@ -279,13 +281,14 @@ export class TapGrant {
     eventType: AuditEventType,
     session: DeviceSession,
     attributes: Record<string, string | number> = {},
+    persistCorrelation = true,
   ): Promise<void> {
     if (!this.eventSink) {
       return;
     }
     await emitAuditEvent(
       createAuditEvent(eventType, {
-        correlationId: await this.correlationId(session),
+        correlationId: await this.correlationId(session, persistCorrelation),
         attributes,
       }),
       this.eventSink,
@@ -382,11 +385,25 @@ export class TapGrant {
   }
 
   private async maybeExpire(nowTs: number): Promise<void> {
-    if (nowTs - this.lastExpireAt < EXPIRE_SWEEP_INTERVAL_S) {
+    if (!this.eventSink && nowTs - this.lastExpireAt < EXPIRE_SWEEP_INTERVAL_S) {
       return;
     }
     this.lastExpireAt = nowTs;
-    await this.store.expireOld(nowTs);
+    if (this.eventSink && this.store.expireOldWithSessions) {
+      const expired = await this.store.expireOldWithSessions(nowTs);
+      for (const session of expired) {
+        if (session.state !== DeviceState.DENIED) {
+          await this.emit(
+            "approval_expired",
+            session,
+            this.eventAttributes(session),
+            false,
+          );
+        }
+      }
+    } else {
+      await this.store.expireOld(nowTs);
+    }
   }
 
   private isPersonCodeLocked(personId: string, nowTs: number): boolean {
