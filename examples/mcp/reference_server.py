@@ -118,7 +118,7 @@ async def main() -> None:
     ):
         try:
             print(f"{name} -> {await TOOLS[name](**arguments)}")
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - demo prints any tool error
             print(f"{name} -> {type(error).__name__}: {error}")
 
 

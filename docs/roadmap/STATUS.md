@@ -31,15 +31,19 @@ _Last updated: 2026-12-17_
 | P0-01 | #11 | Implemented — PR #23 (`feat/action-binding`) |
 | P0-02 | #12 | Implemented — PR #25 (`feat/approval-previews`, stacked on #24) |
 | P0-03 | #13 | Implemented — PR #24 (`feat/approval-receipts`, stacked on #23) |
-| P1-04–07 | #14–#17 | Implemented on PR #26 (`feat/policy-engine`), open |
+| P1-04 | #14 | implemented — PR #26 |
+| P1-05 | #16 | implemented — PR #26 |
+| P1-06 | #17 | implemented — PR #26 |
+| P1-07 | #15 | partial — PR #26; opt-in HTTP lifecycle events, with cancellation, policy evaluation, and execution reporting caller-owned |
 | P2-08–10 | #18–#20 | Implemented on open PR #28 (`feat/governance-helpers`) |
 | M4 docs | #21 | Documentation PR #27 is open; its base is behind #26 |
 | M4 demo/examples | #22 | Implemented on open PR #29 (`feat/demo-scenarios`); browser verification remains outstanding |
 
-**Milestone M1 (Verifiable Action Approval) is fully implemented** as the
-3-PR stack #23 → #24 → #25. CI runs on the PRs show `action_required`
-(workflow approval needed by a maintainer); all suites were validated
-locally: Python 181 passed, TS 38 + 35 passed, codegen in sync.
+**Milestone M1 (Verifiable Action Approval) is implemented** as the dependent
+PR chain #23 → #24 → #25. CI runs on those PRs previously showed
+`action_required` (workflow approval needed by a maintainer); current local
+validation is Python 214 passed, TypeScript 97 passed, and generated protocol
+files in sync. Native stack metadata was not registered.
 
 **P1 implementation** is on PR #26, based on `feat/approval-previews`.
 Its head is `20c8aa2`; GitHub currently reports it open and mergeable, with no
@@ -89,3 +93,25 @@ or bypassed.
    action; do not rewrite its history from this session.
 4. Re-run full Python, TypeScript, codegen, and demo checks before proposing a
    release; request CI workflow approval for open PRs.
+
+## Docs PR #27 notes (as of its branch)
+
+- Current branch: `feat/docs-demo`, based on P1 PR #26.
+- P1-04 through P1-07 implementation is committed in PR #26; P1-07 remains partial.
+- M4 documentation and demo changes are in the current worktree and are not yet in a PR.
+- The extra `action_vectors` conformance test now has its imports and passes with the full TypeScript suite.
+- `uv.lock` is untracked and not required by the current dependency manifests; it is excluded from planned commits.
+- MCP Apps may be useful for optional interactive previews in compatible hosts, but must never become the approval or execution enforcement boundary.
+
+## Docs PR #27 local verification
+
+- Python: `/tmp/tg-venv/bin/pytest -q` → **214 passed**.
+- TypeScript: `cd ts && npm test` → **97 passed**.
+- `python scripts/codegen.py --check` → **OK**.
+- `git diff --check` → **OK**.
+- Ruff was unavailable at `/tmp/tg-venv/bin/ruff`; no lint result is claimed.
+
+## Docs PR #27 follow-ups
+
+1. Finish and validate the remaining M4 demo scenarios (#22), then open the docs/demo PR above #26.
+2. Continue P2 (#18, #20, #19) with the documented trust and atomicity boundaries.

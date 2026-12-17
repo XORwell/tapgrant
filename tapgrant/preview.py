@@ -206,7 +206,7 @@ class ApprovalPreview:
         Recognized field names: ``target``, ``amount``, ``attachments``,
         ``changes``, ``declared:<key>``, ``consequences``.
         """
-        preview = ApprovalPreview(**{**self.__dict__})
+        preview = ApprovalPreview(**self.__dict__)
         for name in fields:
             if name == "target" and preview.target is not None:
                 preview.target = REDACTED

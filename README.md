@@ -141,6 +141,36 @@ graph TD
 
 `tapgrant` owns only the device-authorization state machine and the default pages. Your app owns identity, consent, and tokens.
 
+For deeper implementation guidance, see the [architecture overview](docs/architecture.md),
+[protocol overview and standards matrix](docs/protocol.md), [security model](docs/security-model.md),
+the [feature compatibility matrix](docs/feature-matrix.md), [migration guide](docs/migration.md),
+and [production deployment checklist](docs/production-checklist.md).
+For MCP tool authors, see the [framework-neutral integration guide](docs/mcp.md).
+
+Optional extensions include a bounded, data-only policy evaluator
+(`evaluate_policy` / `evaluatePolicy`), digest-bound agent attribution, and
+structured audit events with JSONL or callback sinks. HTTP lifecycle events
+are opt-in; policy decisions and execution reporting remain application-owned.
+These helpers never automatically authorize or execute actions. See the
+[policy ADR](docs/adr/0004-lightweight-policy-evaluation.md),
+[identity ADR](docs/adr/0005-agent-identity-attribution.md), and
+[audit-events ADR](docs/adr/0006-structured-audit-events.md) for their trust
+boundaries.
+
+## Authorization boundary
+
+TapGrant distinguishes three things:
+
+- **General authority:** your application defines which action classes an
+  agent may request; the optional policy evaluator only returns a decision.
+- **Specific approval:** a human decision can be bound to one immutable action
+  and consumed once with `consume` before the application performs it.
+- **Execution evidence:** your application performs and reports the result.
+  An approval receipt records authorization; it does not prove execution.
+
+TapGrant does not replace your login, automatically execute actions, or take
+ownership of application-side effects.
+
 ## Installation
 
 ```bash

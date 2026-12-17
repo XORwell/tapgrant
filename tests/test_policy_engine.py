@@ -2,7 +2,6 @@
 
 from tapgrant.policy_engine import Decision, evaluate_policy
 
-
 ACTION = {
     "action_id": "act_1",
     "action_type": "payment",
