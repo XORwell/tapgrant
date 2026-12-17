@@ -6,6 +6,9 @@ No static API keys to copy-paste. No broken `localhost` OAuth redirects. No heav
 
 *(Built on the proven [OAuth 2.0 Device Authorization Grant](https://tools.ietf.org/html/rfc8628) (RFC 8628), upgraded with single-use links, browser binding, and per-action step-up approval.)*
 
+> **🚀 [Try the Live Interactive Demo →](https://xorwell.github.io/tapgrant/)**
+> Powered directly by TapGrant's real Web-Standard TypeScript core (`ts/src/`) running 100% client-side in your browser — trigger `R`/`C`/`I` and `compare_only` scenarios, toggle the `loginUrl` gate, inspect live SHA-256 `MemoryStore` hashes, or open the phone in a 2nd browser tab with instant `BroadcastChannel` sync.
+
 ![tapgrant in action](docs/demo.gif)
 
 ## Who is this for?
@@ -162,6 +165,13 @@ tapgrant demo
 
 # Or bind to your LAN IP so you can scan the QR code with your real phone on Wi-Fi
 tapgrant demo --lan --action "Send €250 to Acme Corp"
+```
+
+Or preview the client-side browser demo ([live on GitHub Pages](https://xorwell.github.io/tapgrant/)) locally with Node 22+ (zero npm dependencies):
+
+```bash
+node demo/build.mjs && node demo/serve.mjs
+# Opens at http://127.0.0.1:4173/ (or: cd ts && npm run preview:demo)
 ```
 
 ### 1-Command MCP Approval Proxy (`tapgrant proxy`)

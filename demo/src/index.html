@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Interactive browser demo of TapGrant — 1-tap human approval for AI agents, MCP servers, and CLIs powered by real @tapgrant/core Web-Standard TypeScript.">
+  <title>tapgrant — Interactive 1-Tap Approval Demo</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath d='M16 4l9 4v7c0 6-3.8 10.7-9 13-5.2-2.3-9-7-9-13V8l9-4z' fill='%2322c55e' fill-opacity='.2' stroke='%2322c55e' stroke-width='2'/%3E%3Cpath d='M12.5 16.5l2.5 2.5 5-5.5' fill='none' stroke='%234ade80' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app-root" class="page-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-lockup">
+          <span class="brand-shield" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3l7 3v5.5c0 4.8-3 8.6-7 10.5-4-1.9-7-5.7-7-10.5V6l7-3z"/>
+              <path d="M9.5 12.2l1.8 1.8 3.7-4"/>
+            </svg>
+          </span>
+          <span class="brand-name">tapgrant</span>
+          <span class="brand-pill">Live Browser Core · Zero Backend</span>
+        </div>
+        <p class="topbar-tagline">
+          Real <code>@tapgrant/core</code> (Web Crypto + <code>MemoryStore</code> + RFC 8628 single-use links) running live in your browser.
+        </p>
+      </div>
+
+      <div class="topbar-controls">
+        <label class="toggle-control" title="Simulates an unauthenticated phone: TapGrant redirects to loginUrl='/login?next={next}' while preserving the HttpOnly tapgrant_seat cookie.">
+          <input type="checkbox" id="login-gate-toggle">
+          <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+          <span class="toggle-text">
+            <strong>App Login Gate</strong>
+            <small><code>loginUrl</code> redirect</small>
+          </span>
+        </label>
+
+        <button type="button" class="btn-subtle" id="theme-toggle">☀ Light</button>
+
+        <a
+          class="btn-github"
+          href="https://github.com/XORwell/tapgrant"
+          target="_blank"
+          rel="noopener"
+        >GitHub ↗</a>
+      </div>
+    </header>
+
+    <section class="scenarios-section" aria-label="Preset approval scenarios">
+      <div class="section-eyebrow">
+        <span>1. Trigger an AI agent action</span>
+        <span class="rank-legend">
+          <span class="legend-chip rank-R">R Reversible</span>
+          <span class="legend-chip rank-C">C Costly</span>
+          <span class="legend-chip rank-I">I Irreversible</span>
+          <span class="legend-chip rank-compare">Compare Code</span>
+        </span>
+      </div>
+      <div id="scenario-bar" class="scenario-grid"></div>
+    </section>
+
+    <main class="workspace-grid">
+      <!-- LEFT PANE: AI AGENT / TERMINAL -->
+      <section class="pane pane-agent" aria-label="Simulated AI Agent and Protocol Terminal">
+        <div class="pane-header">
+          <div class="pane-title-group">
+            <span class="pane-dot pane-dot-agent" aria-hidden="true"></span>
+            <h2>AI Agent / MCP Client</h2>
+          </div>
+          <div class="pane-status-group">
+            <span id="agent-status-badge" class="status-badge status-idle">IDLE</span>
+            <span id="agent-ttl" class="ttl-chip">—</span>
+          </div>
+        </div>
+
+        <div class="poll-progress-wrap">
+          <div class="poll-progress-track">
+            <div id="agent-poll-bar" class="poll-progress-fill"></div>
+          </div>
+          <span id="agent-poll-text" class="poll-progress-text">Initializing…</span>
+        </div>
+
+        <div id="agent-summary-box" class="agent-summary-box"></div>
+
+        <div class="terminal-wrap">
+          <div class="terminal-chrome">
+            <div class="terminal-dots" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <span class="terminal-title">Live Protocol Trace · POST /oauth/device → /oauth/connect → /oauth/token</span>
+            <button type="button" class="terminal-clear-btn" id="btn-clear-log">Clear</button>
+          </div>
+          <div id="terminal-log" class="terminal-log" role="log" aria-live="polite"></div>
+        </div>
+
+        <div class="security-toolbar" aria-label="Protocol security tests">
+          <span class="toolbar-label">Test protocol invariants:</span>
+          <button type="button" class="btn-tool" id="btn-poll-now" title="Send POST /oauth/token right now — if within interval, triggers real 429 slow_down escalation">
+            ⚡ Poll Now (slow_down)
+          </button>
+          <button type="button" class="btn-tool" id="btn-replay-link" title="Re-open the original ?c= link secret — proves single-use link burn (410 Gone)">
+            🔁 Replay Link (410)
+          </button>
+          <button type="button" class="btn-tool" id="btn-expire-now" title="Fast-forward virtual clock past TTL — triggers real 400 expired_token">
+            ⏱ Expire TTL
+          </button>
+          <button type="button" class="btn-tool" id="btn-inspect" title="Inspect live SHA-256 hashes in MemoryStore and raw renderApprovalPage() HTML">
+            🔍 Inspect Store &amp; HTML
+          </button>
+        </div>
+
+        <div id="inspector-panel" class="inspector-panel" hidden>
+          <div id="inspector-body"></div>
+        </div>
+      </section>
+
+      <!-- RIGHT PANE: SMARTPHONE APPROVAL VIEW -->
+      <section class="pane pane-phone" aria-label="Smartphone 1-Tap Approval View">
+        <div class="pane-header">
+          <div class="pane-title-group">
+            <span class="pane-dot pane-dot-phone" aria-hidden="true"></span>
+            <h2>Human Smartphone · 1-Tap Approval</h2>
+          </div>
+          <span class="phone-hint-chip">No passwords · Uses your app's login</span>
+        </div>
+
+        <div class="phone-stage">
+          <div class="phone-frame">
+            <div class="phone-notch" aria-hidden="true"></div>
+            <div class="phone-statusbar">
+              <span>9:41</span>
+              <span class="phone-status-icons">5G · 100%</span>
+            </div>
+            <div class="phone-addressbar">
+              <span class="lock-icon" aria-hidden="true">🔒</span>
+              <span id="phone-url-bar">Notifications · Camera QR</span>
+            </div>
+            <div id="phone-screen" class="phone-screen"></div>
+            <div class="phone-homebar" aria-hidden="true"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>
+        Powered by the real zero-dependency <code>ts/src/</code> core of
+        <a href="https://github.com/XORwell/tapgrant" target="_blank" rel="noopener">tapgrant</a>
+        (RFC 8628 + single-use links + browser seat binding + R/C/I step-up).
+      </span>
+      <span>100% client-side · Works offline · Multi-tab sync via <code>BroadcastChannel</code></span>
+    </footer>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

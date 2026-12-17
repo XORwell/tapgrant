@@ -15,7 +15,9 @@
     "src"
   ],
   "scripts": {
-    "test": "node --experimental-strip-types --test test/*.test.ts"
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "build:demo": "node --no-warnings ../demo/build.mjs",
+    "preview:demo": "node --no-warnings ../demo/serve.mjs"
   },
   "keywords": [
     "oauth",
