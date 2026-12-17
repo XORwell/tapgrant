@@ -189,8 +189,6 @@ tapgrant proxy \
 - High-stakes tools matching `--step-up` (`I`) pause, print a live terminal QR + approval link (and optionally fire `--notify-webhook` for Slack/Telegram), and wait for 1-tap human approval.
 - **Fail-closed:** denying (`-32001`) or timing out (`-32002`) never touches `--upstream`.
 
-> **Need hosted push approvals and compliance logs?** Check out [**tapgrant-cloud**](https://github.com/XORwell/tapgrant-cloud) for a hosted MCP Approval Proxy, Slack/Telegram push channels, and tamper-evident hash-chained audit logs.
-
 ### Python (FastAPI or stdlib)
 
 ```python
