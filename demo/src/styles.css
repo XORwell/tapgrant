@@ -482,6 +482,53 @@ pre,
   color: var(--text);
 }
 
+.action-mismatch-notice {
+  padding: 10px 12px;
+  border: 1px solid var(--red-border);
+  border-radius: 10px;
+  background: var(--red-bg);
+  color: var(--red);
+  font-size: 0.84rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.receipt-inspector {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.82rem;
+}
+
+.receipt-inspector summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.receipt-inspector pre {
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--code-bg);
+  font-size: 0.72rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.receipt-inspector p {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+}
+
+.state-approved .btn-next-action {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
 .status-compare-box {
   display: flex;
   align-items: center;
@@ -625,6 +672,52 @@ pre,
   font-size: 0.9rem;
   color: var(--phone-muted);
   line-height: 1.45;
+}
+
+.phone-diff {
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-inset);
+  color: var(--phone-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+.phone-diff-file {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--phone-muted);
+  overflow-wrap: anywhere;
+}
+
+.phone-diff-line {
+  display: flex;
+  gap: 8px;
+  padding: 7px 10px;
+  overflow-wrap: anywhere;
+}
+
+.phone-diff-line span {
+  flex: 0 0 10px;
+  font-weight: 800;
+}
+
+.phone-diff-before {
+  background: var(--red-bg);
+}
+
+.phone-diff-before span {
+  color: var(--red);
+}
+
+.phone-diff-after {
+  background: var(--green-bg);
+}
+
+.phone-diff-after span {
+  color: var(--green);
 }
 
 /* Compare Code Box on Phone */

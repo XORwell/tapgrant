@@ -93,6 +93,15 @@ function renderApprovalCardMarkup(card: SerializedCardView): string {
   const bulletsHtml = scenario.phoneBullets
     .map((line) => `<li>${escapeHtml(line)}</li>`)
     .join("");
+  const diffBlock = scenario.diff
+    ? `
+      <section class="phone-diff" aria-label="Proposed document changes">
+        <div class="phone-diff-file">${escapeHtml(scenario.diff.file)}</div>
+        <div class="phone-diff-line phone-diff-before"><span aria-hidden="true">−</span>${escapeHtml(scenario.diff.before)}</div>
+        <div class="phone-diff-line phone-diff-after"><span aria-hidden="true">+</span>${escapeHtml(scenario.diff.after)}</div>
+      </section>
+    `
+    : "";
 
   return `
     <div class="approval-card">
@@ -104,6 +113,7 @@ function renderApprovalCardMarkup(card: SerializedCardView): string {
       <h3 class="approval-title">${escapeHtml(scenario.title)}</h3>
       <p class="approval-summary">${escapeHtml(scenario.phoneSummary)}</p>
 
+      ${diffBlock}
       ${compareBlock}
 
       <ul class="consequence-list">
@@ -175,6 +185,7 @@ function initSplitScreenDemo(): void {
   let pollTimer: number | null = null;
   let cachedQrSid = "";
   let cachedQrSvg = "";
+  let renewalMismatchNotice = "";
 
   const channel: BroadcastChannel | null =
     typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(DEMO_CHANNEL_NAME) : null;
@@ -259,10 +270,15 @@ function initSplitScreenDemo(): void {
    */
   async function launchScenario(
     scenarioId: string,
-    opts: { withLoginGate?: boolean; autoOpenOnPhone?: boolean } = {},
+    opts: {
+      withLoginGate?: boolean;
+      autoOpenOnPhone?: boolean;
+      renewalMismatchNotice?: string;
+    } = {},
   ): Promise<void> {
     const withLoginGate = opts.withLoginGate ?? false;
     const autoOpenOnPhone = opts.autoOpenOnPhone ?? true;
+    renewalMismatchNotice = opts.renewalMismatchNotice ?? "";
 
     if (engine.active && engine.active.state === "waiting") {
       postBridge({ type: "HOST_SESSION_ENDED", sid: engine.active.sid, reason: "replaced" });
@@ -440,6 +456,9 @@ function initSplitScreenDemo(): void {
     }
 
     if (active.state === "waiting") {
+      const mismatchNotice = renewalMismatchNotice
+        ? `<div class="action-mismatch-notice">${escapeHtml(renewalMismatchNotice)}</div>`
+        : "";
       const compareHtml = active.authResponse.user_code
         ? `
           <div class="status-compare-box">
@@ -462,6 +481,7 @@ function initSplitScreenDemo(): void {
           <span class="status-headline">⏳ Waiting for human approval…</span>
         </div>
         ${compareHtml}
+        ${mismatchNotice}
         <p class="status-sub">${escapeHtml(subText)}</p>
       `;
       return;
@@ -469,10 +489,33 @@ function initSplitScreenDemo(): void {
 
     if (active.state === "approved") {
       const tokenPreview = truncateToken(active.tokenResponse?.["access_token"]);
+      const renewalButton = active.scenario.changedActionScenarioId
+        ? `<button type="button" class="btn-next-action" data-renew-scenario="${escapeHtml(active.scenario.changedActionScenarioId)}">Change beneficiary · request new approval</button>`
+        : "";
+      const actionBindingStatus =
+        active.actionBinding?.state === "consumed"
+          ? `<p class="status-sub">TapGrant consume matched the fresh action descriptor. External payment was not executed.</p>`
+          : active.actionBinding?.state === "approved"
+            ? `<p class="status-sub">Action-bound approval staged; use the changed-beneficiary step to test fail-closed consumption.</p>`
+            : "";
+      const receiptMarkup =
+        active.scenario.showReceipt && active.receipt
+          ? `
+            <details class="receipt-inspector">
+              <summary>TapGrant authorization receipt · ${active.receiptVerified ? "verified" : "verification failed"}</summary>
+              <pre>${escapeHtml(JSON.stringify(active.receipt, null, 2))}</pre>
+              <p>${active.receiptVerified ? "Unsigned receipt structure verified; no signature or execution proof is claimed." : "Receipt verification failed."}</p>
+            </details>
+          `
+          : "";
       agentStatusCard.className = "agent-status-card state-approved";
       agentStatusCard.innerHTML = `
-        <div class="status-headline">✅ Approved! Agent received single-use token and ran the action.</div>
+        <div class="status-headline">✅ Approved! Agent received a single-use token.</div>
         <div class="status-token-line">Token: ${escapeHtml(tokenPreview)}</div>
+        <p class="status-sub">This browser demo does not execute the external action.</p>
+        ${actionBindingStatus}
+        ${receiptMarkup}
+        ${renewalButton}
       `;
       return;
     }
@@ -648,6 +691,23 @@ function initSplitScreenDemo(): void {
     if (!btn) return;
     const id = btn.dataset["scenario"];
     if (id) void launchScenario(id);
+  });
+
+  agentStatusCard.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-renew-scenario]");
+    if (!btn || engine.active?.state !== "approved") return;
+    const scenarioId = btn.dataset["renewScenario"];
+    if (scenarioId) {
+      void (async () => {
+        try {
+          const mismatch = await engine.rejectChangedAction();
+          const notice = `TapGrant consume returned action_mismatch (${mismatch.expectedDigest.slice(0, 12)}… ≠ ${mismatch.actualDigest.slice(0, 12)}…); the prior grant was consumed fail-closed. A fresh approval is now required.`;
+          await launchScenario(scenarioId, { renewalMismatchNotice: notice });
+        } catch (error) {
+          showDevFeedback(error instanceof Error ? error.message : "Could not verify changed action.", "warn");
+        }
+      })();
+    }
   });
 
   phoneScreen.addEventListener("click", (e) => {

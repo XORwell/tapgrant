@@ -10,7 +10,9 @@ import {
   MemoryStore,
   REV_LABELS,
   TapGrant,
+  consume,
   decide,
+  descriptorDigest,
   getSeated,
   getSessionEffects,
   getSessionPurpose,
@@ -21,11 +23,17 @@ import {
   renderApprovedPage,
   renderDeniedPage,
   sha256Hex,
+  startDevice,
+  approverReferenceFor,
+  issueReceipt,
+  verifyReceipt,
+  type ActionDescriptor,
   type CodeMode,
   type DeviceAuthorizationResponse,
   type DeviceSession,
   type Effect,
   type GrantPurpose,
+  type Receipt,
 } from "../../ts/src/index.ts";
 import { type DemoScenario, getScenarioById } from "./scenarios.ts";
 
@@ -137,6 +145,16 @@ export interface ActiveSessionInfo {
   tokenResponse: Record<string, unknown> | null;
   currentInterval: number;
   expiresAt: number;
+  actionBinding: {
+    deviceCode: string;
+    descriptor: ActionDescriptor;
+    state: "waiting" | "approved" | "denied" | "consumed" | "action_mismatch";
+    expectedDigest?: string;
+    actualDigest?: string;
+    consumeStatus?: string;
+  } | null;
+  receipt: Receipt | null;
+  receiptVerified: boolean | null;
 }
 
 export const DEMO_USER = {
@@ -223,6 +241,22 @@ export class TapGrantDemoEngine {
     this.onUpdate();
   }
 
+  private createActionDescriptor(scenario: DemoScenario): ActionDescriptor {
+    const now = this.now();
+    return {
+      action_id: randomToken("act_", 12),
+      action_type: "payment_authorization",
+      operation: scenario.rpcToolName,
+      client_id: scenario.clientId,
+      resource: scenario.resource,
+      target: String(scenario.rpcParams["beneficiary_id"] ?? scenario.resource),
+      parameters: { ...scenario.rpcParams },
+      effects: scenario.effects.map((effect) => effect.title),
+      created_at: now,
+      expires_at: now + scenario.createPolicy().expiresIn,
+    };
+  }
+
   /**
    * Start a new real TapGrant authorization session via POST /oauth/device.
    */
@@ -290,6 +324,39 @@ export class TapGrantDemoEngine {
     const res = await this.tg.handle(req);
     const data = (await res.json()) as DeviceAuthorizationResponse;
 
+    let actionBinding: ActiveSessionInfo["actionBinding"] = null;
+    if (scenario.bindAction) {
+      const descriptor = this.createActionDescriptor(scenario);
+      const bound = await startDevice(this.store, policy, {
+        clientId: scenario.clientId,
+        scope: scenario.scope,
+        resource: scenario.resource,
+        verificationUri,
+        now: this.now(),
+        purpose: scenario.purpose,
+        summary: scenario.summary,
+        effects: scenario.effects,
+        action: descriptor,
+      });
+      actionBinding = {
+        deviceCode: bound.deviceCode,
+        descriptor,
+        state: "waiting",
+      };
+      this.pushTrace({
+        direction: "server",
+        method: "POST",
+        path: "/action-bound/device",
+        status: 200,
+        label: `Action-bound companion session created with core startDevice(action) (${scenario.rpcToolName}); the card decision is mirrored here`,
+        detail: {
+          action_digest: await descriptorDigest(descriptor),
+          companion_session: true,
+          external_effects: false,
+        },
+      });
+    }
+
     const completeUrl = new URL(data.verification_uri_complete ?? verificationUri);
     const linkSecret = completeUrl.searchParams.get(DEFAULTS.query_param) ?? "";
     const deviceHash = await sha256Hex(data.device_code);
@@ -310,6 +377,9 @@ export class TapGrantDemoEngine {
       tokenResponse: null,
       currentInterval: data.interval,
       expiresAt: this.now() + data.expires_in,
+      actionBinding,
+      receipt: null,
+      receiptVerified: null,
     };
 
     this.pushTrace({
@@ -558,6 +628,79 @@ export class TapGrantDemoEngine {
       return { kind: "error", status: 409, reason: "Session already decided or expired." };
     }
 
+    if (this.active.actionBinding) {
+      const binding = this.active.actionBinding;
+      const boundSession = await this.store.getByDeviceHash(
+        await sha256Hex(binding.deviceCode),
+      );
+      if (!boundSession || boundSession.state !== DeviceState.WAITING) {
+        return { kind: "error", status: 409, reason: "Action-bound session is no longer waiting." };
+      }
+      const boundOk = await decide(
+        this.store,
+        boundSession,
+        kind === "approved" ? DeviceState.APPROVED : DeviceState.DENIED,
+        payload,
+        this.now(),
+      );
+      if (!boundOk) {
+        return { kind: "error", status: 409, reason: "Action-bound decision was rejected." };
+      }
+      binding.state = kind;
+      if (kind === "approved" && this.active.scenario.consumeBoundActionOnApproval) {
+        const consumed = await consume(
+          this.store,
+          binding.deviceCode,
+          this.active.scenario.clientId,
+          binding.descriptor,
+          this.now(),
+        );
+        binding.consumeStatus = consumed.status;
+        if (consumed.status !== "approved") {
+          return { kind: "error", status: 409, reason: `Exact action consume failed: ${consumed.status}.` };
+        }
+        binding.state = "consumed";
+        this.pushTrace({
+          direction: "server",
+          method: "POST",
+          path: "/action-bound/consume",
+          status: 200,
+          label: "TapGrant consume accepted the fresh exact action in the companion session; no external effect executed",
+          detail: { action_digest: await descriptorDigest(binding.descriptor) },
+        });
+      } else {
+        this.pushTrace({
+          direction: "server",
+          method: "POST",
+          path: "/action-bound/decision",
+          status: 200,
+          label: `Action-bound session ${kind}; exact-action consume is still available for the changed-action check`,
+        });
+      }
+    }
+
+    const receipt = await issueReceipt(session, kind, {
+      approverReference: await approverReferenceFor(DEMO_USER.id),
+      correlationId: this.active.sid,
+    });
+    this.active.receipt = receipt;
+    this.active.receiptVerified = await verifyReceipt(receipt);
+    this.pushTrace({
+      direction: "server",
+      method: "RECEIPT",
+      path: "/authorization-receipts",
+      status: this.active.receiptVerified ? 200 : 500,
+      label: this.active.receiptVerified
+        ? "TapGrant issueReceipt created a structurally valid unsigned receipt; verifyReceipt passed"
+        : "TapGrant receipt verification failed",
+      detail: {
+        receipt_id: receipt.receipt_id,
+        decision: receipt.decision,
+        signed: Boolean(receipt.signature),
+        verification: this.active.receiptVerified ? "valid_unsigned_structure" : "invalid",
+      },
+    });
+
     const bodyText = kind === "approved" ? renderApprovedPage(session) : renderDeniedPage();
     const clearCookieHeader = `${DEFAULTS.cookie_name}=; Path=/oauth; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
 
@@ -587,6 +730,62 @@ export class TapGrantDemoEngine {
       clientId: this.active.scenario.clientId,
       scope: this.active.scenario.scope,
       purpose: this.active.scenario.purpose,
+    };
+  }
+
+  /**
+   * Demonstrate fail-closed action binding by consuming an approved payment
+   * authorization with a changed beneficiary descriptor.
+   */
+  public async rejectChangedAction(): Promise<{ expectedDigest: string; actualDigest: string }> {
+    const active = this.active;
+    const binding = active?.actionBinding;
+    if (!active || !binding || binding.state !== "approved") {
+      throw new Error("An approved action-bound payment is required before testing a changed action.");
+    }
+
+    const changedDescriptor: ActionDescriptor = {
+      ...binding.descriptor,
+      target: "supplier-alpine",
+      parameters: {
+        ...binding.descriptor.parameters,
+        beneficiary_id: "supplier-alpine",
+        account_last4: "8870",
+      },
+    };
+    const result = await consume(
+      this.store,
+      binding.deviceCode,
+      active.scenario.clientId,
+      changedDescriptor,
+      this.now(),
+    );
+    if (result.status !== "action_mismatch" || !result.actualDigest) {
+      throw new Error(`Expected action_mismatch, received ${result.status}.`);
+    }
+
+    binding.state = "action_mismatch";
+    binding.consumeStatus = result.status;
+    binding.expectedDigest = result.expectedDigest;
+    binding.actualDigest = result.actualDigest;
+    this.pushTrace({
+      direction: "security",
+      method: "POST",
+      path: "/action-bound/consume",
+      status: 409,
+      label: "TapGrant consume rejected changed beneficiary in the companion session (action_mismatch); approved grant consumed fail-closed",
+      detail: {
+        expected_digest: result.expectedDigest,
+        actual_digest: result.actualDigest,
+        grant_consumed: true,
+        companion_session: true,
+        external_action_executed: false,
+      },
+    });
+    this.onUpdate();
+    return {
+      expectedDigest: result.expectedDigest,
+      actualDigest: result.actualDigest,
     };
   }
 

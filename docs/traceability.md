@@ -9,11 +9,11 @@
 | P1-05 Agent Identity & Attribution | #16 | `tapgrant/identity.py`, `ts/src/identity.ts`, action descriptors and approval pages | `tests/test_identity.py`, `ts/test/identity.test.ts` | Implemented — PR #26 |
 | P1-06 MCP Integration | #17 | `tapgrant/mcp.py`, `ts/src/mcp.ts`, runnable examples in `examples/mcp/`, `docs/mcp.md` | `tests/test_mcp.py`, `ts/test/mcp.test.ts`, Python example smoke test | Implemented — PR #26; no SDK dependency; MCP Apps UI intentionally not included |
 | P1-07 Structured Audit Events | #15 | `tapgrant/events.py`, `ts/src/events.ts`, optional HTTP lifecycle sinks | `tests/test_events.py`, `tests/test_http_events.py`, `ts/test/events.test.ts`, `ts/test/http-events.test.ts` | Partial — PR #26; cancellation/policy events and execution reporting are caller-owned; retention/redaction is application-owned |
-| P2-08 Delegated Approval | #18 | `tapgrant/delegation.py`, `ts/src/delegation.ts`, package exports | `tests/test_delegation.py`, `ts/test/delegation.test.ts` | Implemented locally; not yet published |
-| P2-09 Multi-Party Approval | #20 | `tapgrant/quorum.py`, `ts/src/quorum.ts`, package exports | `tests/test_quorum.py`, `ts/test/quorum.test.ts` | Implemented locally; not yet published |
-| P2-10 Authorization Budgets | #19 | `tapgrant/budget.py`, `ts/src/budget.ts`, package exports | `tests/test_budget.py`, `ts/test/budget.test.ts` | Implemented locally; not yet published |
+| P2-08 Delegated Approval | #18 | `tapgrant/delegation.py`, `ts/src/delegation.ts`, package exports | `tests/test_delegation.py`, `ts/test/delegation.test.ts` | Implemented on open PR #28 |
+| P2-09 Multi-Party Approval | #20 | `tapgrant/quorum.py`, `ts/src/quorum.ts`, package exports | `tests/test_quorum.py`, `ts/test/quorum.test.ts` | Implemented on open PR #28 |
+| P2-10 Authorization Budgets | #19 | `tapgrant/budget.py`, `ts/src/budget.ts`, package exports | `tests/test_budget.py`, `ts/test/budget.test.ts` | Implemented on open PR #28 |
 | M4 Documentation suite | #21 | `docs/architecture.md`, `docs/protocol.md`, `docs/security-model.md`, `docs/production-checklist.md`, `docs/migration.md`, `docs/feature-matrix.md`, ADRs, README | Manual checks; protocol doc compared to `spec/protocol.json` | Open PR #27, base behind #26 |
-| M4 Demo & examples | #22 | `demo/src/engine.ts`, `demo/src/scenarios.ts`, `demo/src/app.ts` | Demo build and direct engine checks; browser check outstanding | Implemented locally; not yet published |
+| M4 Demo & examples | #22 | `demo/src/engine.ts`, `demo/src/scenarios.ts`, `demo/src/app.ts` | Demo build and direct engine checks; browser check outstanding | Implemented on open PR #29 |
 
 ## M4 documentation progress
 
