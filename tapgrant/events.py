@@ -10,9 +10,10 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Any, Callable, Mapping, Protocol, TextIO
+from datetime import UTC, datetime
+from typing import Any, Protocol, TextIO
 
 SCHEMA_VERSION = 1
 
@@ -81,12 +82,12 @@ def _validate_timestamp(value: str) -> str:
     if not isinstance(value, str):
         raise EventValidationError("timestamp must be an ISO 8601 string")
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value)
     except ValueError as exc:
         raise EventValidationError("timestamp must be an ISO 8601 string") from exc
     if parsed.tzinfo is None:
         raise EventValidationError("timestamp must include a timezone")
-    return parsed.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return parsed.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def create_event(
@@ -107,7 +108,7 @@ def create_event(
     raw_attributes = dict(attributes or {})
     unknown = raw_attributes.keys() - allowed.keys()
     if unknown:
-        raise EventValidationError(f"unsupported attribute: {sorted(unknown)[0]}")
+        raise EventValidationError(f"unsupported attribute: {min(unknown)}")
 
     safe_attributes: dict[str, str | int] = {}
     for key, value in raw_attributes.items():
@@ -130,7 +131,7 @@ def create_event(
     ts = (
         timestamp
         if timestamp is not None
-        else datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        else datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     )
     return AuditEvent(
         schema_version=SCHEMA_VERSION,

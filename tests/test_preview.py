@@ -22,17 +22,17 @@ XSS = '<script>alert("x")</script>'
 
 
 def make_preview(**overrides) -> ApprovalPreview:
-    base = dict(
-        title="E-Mail senden",
-        target="user@example.com",
-        amount_minor=5000,
-        currency="EUR",
-        external_disclosure=True,
-        consequences=["Wird gesendet"],
-        changes=[FieldChange(field="status", change="modified", before="draft", after="sent")],
-        attachments=[Attachment(name="cv.pdf", content_type="application/pdf", size_bytes=1024)],
-        declared={"agent_note": "alles ok"},
-    )
+    base = {
+        'title': "E-Mail senden",
+        'target': "user@example.com",
+        'amount_minor': 5000,
+        'currency': "EUR",
+        'external_disclosure': True,
+        'consequences': ["Wird gesendet"],
+        'changes': [FieldChange(field="status", change="modified", before="draft", after="sent")],
+        'attachments': [Attachment(name="cv.pdf", content_type="application/pdf", size_bytes=1024)],
+        'declared': {"agent_note": "alles ok"},
+    }
     base.update(overrides)
     return ApprovalPreview(**base)
 
