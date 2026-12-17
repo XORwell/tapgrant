@@ -9,11 +9,11 @@
 | P1-05 Agent Identity & Attribution | #16 | `tapgrant/identity.py`, `ts/src/identity.ts`, action binding | `tests/test_identity.py`, `ts/test/identity.test.ts`, action tests | Implemented on open PR #26 |
 | P1-06 MCP Integration | #17 | `tapgrant/mcp.py`, `ts/src/mcp.ts`, `examples/mcp/`, `docs/mcp.md` | `tests/test_mcp.py`, `ts/test/mcp.test.ts` | Implemented on open PR #26; HTTP action descriptors remain unsupported |
 | P1-07 Structured Audit Events | #15 | `tapgrant/events.py`, `ts/src/events.ts`, HTTP lifecycle hooks | `tests/test_events.py`, `tests/test_http_events.py`, `ts/test/events.test.ts`, `ts/test/http-events.test.ts` | Implemented on open PR #26 |
-| P2-08 Delegated Approval | #18 | `tapgrant/delegation.py`, `ts/src/delegation.ts`, package exports | `tests/test_delegation.py`, `ts/test/delegation.test.ts` | Implemented locally; not yet published |
-| P2-09 Multi-Party Approval | #20 | `tapgrant/quorum.py`, `ts/src/quorum.ts`, package exports | `tests/test_quorum.py`, `ts/test/quorum.test.ts` | Implemented locally; not yet published |
-| P2-10 Authorization Budgets | #19 | `tapgrant/budget.py`, `ts/src/budget.ts`, package exports | `tests/test_budget.py`, `ts/test/budget.test.ts` | Implemented locally; not yet published |
+| P2-08 Delegated Approval | #18 | `tapgrant/delegation.py`, `ts/src/delegation.ts`, package exports | `tests/test_delegation.py`, `ts/test/delegation.test.ts` | Implemented on open PR #28 |
+| P2-09 Multi-Party Approval | #20 | `tapgrant/quorum.py`, `ts/src/quorum.ts`, package exports | `tests/test_quorum.py`, `ts/test/quorum.test.ts` | Implemented on open PR #28 |
+| P2-10 Authorization Budgets | #19 | `tapgrant/budget.py`, `ts/src/budget.ts`, package exports | `tests/test_budget.py`, `ts/test/budget.test.ts` | Implemented on open PR #28 |
 | M4 Documentation suite | #21 | PR #27 docs branch; `docs/roadmap/STATUS.md`, `docs/traceability.md` | Markdown link check; PR CI | Open PR #27, base behind #26 |
-| M4 Demo & examples | #22 | `demo/src/engine.ts`, `demo/src/scenarios.ts`, `demo/src/app.ts` | Demo build and direct engine checks; browser check outstanding | Implemented locally; not yet published |
+| M4 Demo & examples | #22 | `demo/src/engine.ts`, `demo/src/scenarios.ts`, `demo/src/app.ts` | Demo build and direct engine checks; browser check outstanding | Implemented on open PR #29 |
 
 ## P0-01 acceptance criteria → verification
 

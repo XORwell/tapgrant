@@ -32,9 +32,9 @@ _Last updated: 2026-12-17_
 | P0-02 | #12 | Implemented — PR #25 (`feat/approval-previews`, stacked on #24) |
 | P0-03 | #13 | Implemented — PR #24 (`feat/approval-receipts`, stacked on #23) |
 | P1-04–07 | #14–#17 | Implemented on PR #26 (`feat/policy-engine`), open |
-| P2-08–10 | #18–#20 | Helper implementations, tests, and ADRs present in the local worktree; not yet committed or published |
+| P2-08–10 | #18–#20 | Implemented on open PR #28 (`feat/governance-helpers`) |
 | M4 docs | #21 | Documentation PR #27 is open; its base is behind #26 |
-| M4 demo/examples | #22 | Expanded scenarios are present locally; browser verification and a PR remain outstanding |
+| M4 demo/examples | #22 | Implemented on open PR #29 (`feat/demo-scenarios`); browser verification remains outstanding |
 
 **Milestone M1 (Verifiable Action Approval) is fully implemented** as the
 3-PR stack #23 → #24 → #25. CI runs on the PRs show `action_required`
@@ -81,9 +81,10 @@ or bypassed.
 
 ## Next steps
 
-1. Finish integration and full validation of P2-08/09/10 (#18–#20), then
-   publish focused dependent PRs without merging.
-2. Validate and publish the expanded demo work for #22.
+1. Review and merge the dependent P2 PR #28 and demo PR #29 only through the
+   authorized repository process; neither was merged in this session.
+2. Obtain maintainer approval for their required CI workflows and complete
+   browser interaction verification for the demo.
 3. Resolve the stale documentation PR #27 through an authorized maintainer
    action; do not rewrite its history from this session.
 4. Re-run full Python, TypeScript, codegen, and demo checks before proposing a
