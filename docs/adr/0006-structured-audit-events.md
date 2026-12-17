@@ -18,7 +18,10 @@ UUID correlation IDs, JSONL and callback sinks, and an optional sink on the
 Python and TypeScript HTTP adapters. When enabled, adapters persist one
 correlation UUID in session metadata and emit session-created, approval
 requested/viewed/granted/denied/expired, and authorization-consumed events.
-Only purpose, action digest, and bounded result fields are emitted; tokens,
+The built-in stores expose expired sessions during HTTP cleanup sweeps so
+those expiration events are not lost when a session is deleted before its next
+token poll. Custom stores must implement the optional event-aware expiry
+operation for the same guarantee. Only purpose, action digest, and bounded result fields are emitted; tokens,
 codes, cookies, personal data, and raw payloads are excluded.
 
 Sink exceptions propagate to the caller. A sink failure after an authorization

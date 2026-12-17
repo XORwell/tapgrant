@@ -1,10 +1,11 @@
 """HTTP adapter audit-event lifecycle tests."""
 
 import json
+import sqlite3
 
 import pytest
 
-from tapgrant import MemoryStore, Policy, TapGrant, core
+from tapgrant import MemoryStore, Policy, SQLiteStore, TapGrant, core
 from tapgrant.models import DeviceState
 
 
@@ -162,3 +163,26 @@ def test_events_are_opt_in_and_sink_failure_propagates_after_state_change():
     persisted = failure_store.get_by_device_hash(core._hash(failure_started["device_code"]))
     assert persisted is not None
     assert persisted.state == DeviceState.APPROVED
+
+
+@pytest.mark.parametrize(
+    "store_factory",
+    [MemoryStore, lambda: SQLiteStore(sqlite3.connect(":memory:"))],
+)
+def test_expiration_sweep_emits_event_before_removing_a_session(store_factory):
+    store = store_factory()
+    events = []
+    tapgrant = _client(store, events.append)
+    started = _start(tapgrant)
+    session = store.get_by_device_hash(core._hash(started["device_code"]))
+    assert session is not None
+    correlation_id = session.meta["correlation_id"]
+    session.until = 0
+    store.update(session)
+
+    _start(tapgrant)
+
+    assert store.get_by_device_hash(core._hash(started["device_code"])) is None
+    expired = [event for event in events if event.event_type == "approval_expired"]
+    assert len(expired) == 1
+    assert expired[0].correlation_id == correlation_id

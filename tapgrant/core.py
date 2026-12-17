@@ -23,7 +23,6 @@ from ._spec import (
     USER_CODE_SEPARATOR,
 )
 from .action import ActionDescriptor, digests_match
-from .preview import ApprovalPreview
 from .models import (
     ActionMismatch,
     Approved,
@@ -39,6 +38,7 @@ from .models import (
     PollResult,
     SlowDown,
 )
+from .preview import ApprovalPreview
 from .store import DeviceStore
 
 # In-process fallback lock for custom DeviceStore implementations that do not

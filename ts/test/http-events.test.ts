@@ -159,6 +159,24 @@ describe("HTTP TapGrant audit events", () => {
     assert.deepEqual(events.at(-1)!.attributes, { result: "rejected" });
     assert.equal(events.at(-1)!.correlation_id, events[0]!.correlation_id);
   });
+
+  it("emits expiration when an HTTP lifecycle sweep removes a session", async () => {
+    const store = new MemoryStore();
+    const events: AuditEvent[] = [];
+    const tapgrant = createTapGrant(store, (event) => events.push(event));
+    const first = await start(tapgrant);
+    const session = await store.getByDeviceHash(await sha256Hex(first["device_code"]!));
+    assert.ok(session);
+    session.until = 0;
+    await store.update(session);
+
+    await start(tapgrant);
+
+    assert.equal(await store.getByDeviceHash(await sha256Hex(first["device_code"]!)), null);
+    const expired = events.filter((event) => event.event_type === "approval_expired");
+    assert.equal(expired.length, 1);
+    assert.equal(expired[0]!.correlation_id, events[0]!.correlation_id);
+  });
 });
 
 async function postWithCookie(

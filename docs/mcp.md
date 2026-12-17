@@ -8,7 +8,7 @@ by your server. TapGrant itself remains zero-dependency.
 ## Python
 
 ```python
-from tapgrant import MemoryStore, Policy
+from tapgrant import ApprovalPreview, MemoryStore, Policy
 from tapgrant.mcp import MCPApprovalGate, requires_approval
 
 gate = MCPApprovalGate(
@@ -20,7 +20,17 @@ gate = MCPApprovalGate(
     notify=send_approval_link,  # deliver approval_url and user_code to a person
 )
 
-@requires_approval(gate, effect="I", operation="send_document")
+def send_preview(arguments):
+    return ApprovalPreview(
+        title="Send document",
+        target=str(arguments["document_id"]),
+        consequences=["Send to the document's configured recipient"],
+        external_disclosure=True,
+    )
+
+@requires_approval(
+    gate, effect="I", operation="send_document", preview=send_preview
+)
 async def send_document(document_id: str):
     return await documents.send(document_id)
 ```
@@ -41,7 +51,17 @@ const gate = new MCPApprovalGate({
   notify: sendApprovalLink,
 });
 const sendDocument = requiresApproval(
-  gate, { toolName: "send_document", operation: "send_document", effect: "I" },
+  gate, {
+    toolName: "send_document",
+    operation: "send_document",
+    effect: "I",
+    preview: (arguments_) => ({
+      title: "Send document",
+      target: String(arguments_["document_id"]),
+      consequences: ["Send to the document's configured recipient"],
+      external_disclosure: true,
+    }),
+  },
   async ({ document_id }) => documents.send(document_id),
 );
 ```
@@ -49,14 +69,23 @@ const sendDocument = requiresApproval(
 ## Authorization boundary and statuses
 
 Each invocation creates a short-lived, single-use grant bound to the tool,
-operation, resource, and SHA-256 digest of canonical arguments. Raw arguments
-are not copied into the action descriptor. While approval is pending, the
-handler is not called. After the decision, the wrapper rebuilds the binding
-from the live arguments and calls TapGrant `consume()` immediately before
-invoking the handler. Argument mutation, denied, expired, or invalid grants
-raise `MCPApprovalError`; MCP adapters should surface it as a tool execution
-error (`isError: true`), never as successful tool content. If consumption
-succeeds but the tool itself fails, a new approval is required for a retry.
+operation, resource, R/C/I classification, and SHA-256 digest of canonical
+arguments. Raw arguments are not copied into the action descriptor. Tool
+authors must provide a preview builder for every call; it receives a private
+snapshot of the arguments and returns a structured `ApprovalPreview` shown on
+the TapGrant approval page. This is how the approver sees the relevant
+recipient, target, changes, and consequences rather than only a tool name.
+Keep that preview minimal, redact sensitive values, and use verified fields
+only for data the application actually verified. The built-in renderer escapes
+all content.
+
+While approval is pending, the handler is not called. The wrapper checks the
+live arguments against the approved binding, consumes the grant, and calls the
+handler with the same private argument snapshot that was bound and previewed.
+Argument mutation, denied, expired, or invalid grants raise
+`MCPApprovalError`; MCP adapters should surface it as a tool execution error
+(`isError: true`), never as successful tool content. If consumption succeeds
+but the tool itself fails, a new approval is required for a retry.
 
 The wrapped handler accepts JSON arguments as keyword arguments in Python or
 one argument object in TypeScript. The notification callback is responsible
@@ -75,7 +104,8 @@ Run them from the repository root with
 `python examples/mcp/reference_server.py` or
 `node --experimental-strip-types examples/mcp/reference_server.ts`. Each uses
 an in-memory document collection and an explicitly interactive, local demo
-notifier. It asks for a decision for each tool and applies that choice through
+notifier. Each tool supplies a preview builder so the approval page shows
+tool-specific details. It asks for a decision for each tool and applies that choice through
 TapGrant's approve/deny transition; it does not automatically equate a pending
 request with approval. The displayed URL is illustrative: the local notifier
 simulates the human decision in the terminal rather than opening an approval

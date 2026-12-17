@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping
@@ -28,6 +29,7 @@ from .models import (
     InvalidGrant,
     Policy,
 )
+from .preview import ApprovalPreview
 from .store import DeviceStore
 
 MCPRank = Literal["R", "C", "I"]
@@ -63,6 +65,7 @@ class MCPApprovalRequest:
 ApprovalNotifier = Callable[
     [MCPApprovalRequest], None | Awaitable[None]
 ]
+PreviewFactory = Callable[[Mapping[str, Any]], ApprovalPreview]
 
 
 class MCPApprovalGate:
@@ -99,6 +102,7 @@ class MCPApprovalGate:
         tool_name: str,
         operation: str,
         arguments: Mapping[str, Any],
+        effect: MCPRank,
         action_id: str,
         created_at: int,
         expires_at: int,
@@ -112,7 +116,7 @@ class MCPApprovalGate:
             resource=self.resource,
             target=tool_name,
             payload_digest=payload_sha256(payload),
-            effects=[],
+            effects=[effect],
             created_at=created_at,
             expires_at=expires_at,
         )
@@ -124,6 +128,7 @@ class MCPApprovalGate:
         handler: Callable[..., T],
         *,
         effect: MCPRank,
+        preview: ApprovalPreview | PreviewFactory,
         operation: str | None = None,
     ) -> T:
         """Await human approval, consume its exact binding, then call a tool."""
@@ -134,10 +139,18 @@ class MCPApprovalGate:
         ttl = min(self.policy.expires_in, max(1, int(self.timeout))) if self.timeout else self.policy.expires_in
         expires_at = now + ttl
         action_id = "mcp_" + secrets.token_urlsafe(18)
+        snapshot = json.loads(canonicalize(dict(arguments)))
+        if not isinstance(snapshot, dict):
+            raise ValueError("MCP arguments must be a JSON object")  # noqa: TRY004 - public error type
+        preview_value = preview(snapshot) if callable(preview) else preview
+        if not isinstance(preview_value, ApprovalPreview):
+            raise TypeError("MCP preview must be an ApprovalPreview")
+        preview_snapshot = ApprovalPreview.from_dict(preview_value.to_dict())
         action = self._descriptor(
             tool_name=tool_name,
             operation=operation,
-            arguments=arguments,
+            arguments=snapshot,
+            effect=effect,
             action_id=action_id,
             created_at=now,
             expires_at=expires_at,
@@ -164,6 +177,7 @@ class MCPApprovalGate:
             purpose="step_up",
             summary=f"Allow MCP tool {tool_name}",
             action=action,
+            preview=preview_snapshot,
         )
         request = MCPApprovalRequest(
             tool_name=tool_name,
@@ -204,12 +218,12 @@ class MCPApprovalGate:
                 raise MCPApprovalError("expired", "MCP tool approval expired")
             await asyncio.sleep(min(self.poll_interval, max(0, deadline - time.monotonic())))
 
-        # Recompute from the live arguments and consume atomically immediately
-        # before invoking the handler. Any mutation while awaiting approval fails closed.
+        # Check that the caller's arguments did not change while approval was pending.
         bound_now = self._descriptor(
             tool_name=tool_name,
             operation=operation,
             arguments=arguments,
+            effect=effect,
             action_id=action_id,
             created_at=now,
             expires_at=expires_at,
@@ -224,7 +238,7 @@ class MCPApprovalGate:
         if isinstance(result, InvalidGrant) or not isinstance(result, Approved):
             raise MCPApprovalError("invalid_grant", "MCP approval could not be consumed")
 
-        output = handler(**dict(arguments))
+        output = handler(**snapshot)
         if inspect.isawaitable(output):
             return await output  # type: ignore[return-value]
         return output
@@ -234,6 +248,7 @@ def requires_approval(
     gate: MCPApprovalGate,
     *,
     effect: MCPRank,
+    preview: PreviewFactory,
     operation: str | None = None,
     tool_name: str | None = None,
 ) -> Callable[[Callable[..., T]], Callable[..., Awaitable[T]]]:
@@ -250,6 +265,7 @@ def requires_approval(
                 arguments,
                 handler,
                 effect=effect,
+                preview=preview,
                 operation=selected_operation,
             )
 

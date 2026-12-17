@@ -59,13 +59,31 @@ const gate = new MCPApprovalGate({
 
 const listDocuments = requiresApproval(
   gate,
-  { toolName: "list_documents", effect: "R", operation: "list_documents" },
+  {
+    toolName: "list_documents",
+    effect: "R",
+    operation: "list_documents",
+    preview: () => ({
+      title: "List documents",
+      target: "Document collection",
+      consequences: ["Read document metadata"],
+    }),
+  },
   async () => Object.entries(documents).map(([id, doc]) => ({ id, title: doc.title })),
 );
 
 const updateDraft = requiresApproval(
   gate,
-  { toolName: "update_draft", effect: "C", operation: "update_draft" },
+  {
+    toolName: "update_draft",
+    effect: "C",
+    operation: "update_draft",
+    preview: (args) => ({
+      title: "Update draft",
+      target: String(args["document_id"] ?? ""),
+      declared: { "Proposed draft text": String(args["text"] ?? "") },
+    }),
+  },
   async (args: Record<string, unknown>) => {
     const { document_id, text } = args;
     const id = String(document_id);
@@ -76,7 +94,17 @@ const updateDraft = requiresApproval(
 
 const sendDocument = requiresApproval(
   gate,
-  { toolName: "send_document", effect: "I", operation: "send_document" },
+  {
+    toolName: "send_document",
+    effect: "I",
+    operation: "send_document",
+    preview: (args) => ({
+      title: "Send document",
+      target: String(args["document_id"] ?? ""),
+      consequences: ["Send this document to its configured recipient"],
+      external_disclosure: true,
+    }),
+  },
   async (args: Record<string, unknown>) => {
     const { document_id } = args;
     const id = String(document_id);

@@ -65,6 +65,7 @@ describe("policy engine", () => {
 
     assert.equal(evaluatePolicy(action, policy).decision, "REQUIRE_APPROVAL");
     assert.equal(evaluatePolicy(action, policy, { rci_class: "unknown" }).decision, "REQUIRE_APPROVAL");
+    assert.equal(evaluatePolicy(action, policy, { rci_class: [] }).decision, "REQUIRE_APPROVAL");
     assert.equal(
       evaluatePolicy(action, { rules: [{ id: "bad-attr", when: { mystery: true }, decision: "ALLOW" }] }).decision,
       "DENY",

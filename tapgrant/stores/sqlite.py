@@ -229,8 +229,17 @@ class SQLiteStore:
             return cur.rowcount == 1
 
     def expire_old(self, now: int) -> None:
+        self.expire_old_with_sessions(now)
+
+    def expire_old_with_sessions(self, now: int) -> list[DeviceSession]:
         with self.transaction():
+            rows = self.db.execute(
+                "SELECT * FROM tapgrant_sessions WHERE until <= ?",
+                (now,),
+            ).fetchall()
+            expired = [self._row_to_session(row) for row in rows]
             self.db.execute("DELETE FROM tapgrant_sessions WHERE until <= ?", (now,))
+            return expired
 
     def count(self) -> int:
         with self._lock:

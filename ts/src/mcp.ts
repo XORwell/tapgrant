@@ -5,6 +5,7 @@
 import { canonicalize, type ActionDescriptor } from "./action.ts";
 import { consume, currentTimestamp, randomToken, sha256Hex, startDevice } from "./core.ts";
 import { DeviceState, Policy, type Effect, type PollResult } from "./models.ts";
+import { previewFromDict, type ApprovalPreview } from "./preview.ts";
 import type { DeviceStore } from "./store.ts";
 
 export type MCPRank = "R" | "C" | "I";
@@ -42,6 +43,10 @@ export interface MCPApprovalGateOptions {
   pollInterval?: number;
 }
 
+export type MCPPreviewFactory = (
+  arguments_: Readonly<Record<string, unknown>>,
+) => ApprovalPreview;
+
 export class MCPApprovalGate {
   private readonly timeout: number;
   private readonly pollInterval: number;
@@ -60,14 +65,18 @@ export class MCPApprovalGate {
     toolName: string,
     arguments_: Record<string, unknown>,
     handler: (arguments_: Record<string, unknown>) => T | Promise<T>,
-    config: { effect: MCPRank; operation?: string },
+    config: { effect: MCPRank; operation?: string; preview: MCPPreviewFactory },
   ): Promise<T> {
     const { store, policy, clientId, resource, verificationUri } = this.options;
     const operation = config.operation ?? toolName;
     const ttl = Math.min(policy.expiresIn, Math.max(1, Math.floor(this.timeout)));
     const now = currentTimestamp();
     const actionId = randomToken("mcp_", 18);
-    const action = await this.action(toolName, operation, arguments_, actionId, now, ttl, clientId, resource);
+    const snapshot = JSON.parse(canonicalize(arguments_)) as Record<string, unknown>;
+    const preview = previewFromDict(config.preview(snapshot));
+    const action = await this.action(
+      toolName, operation, snapshot, config.effect, actionId, now, ttl, clientId, resource,
+    );
     const grantPolicy = new Policy({
       linkMode: policy.linkMode,
       codeMode: policy.codeMode,
@@ -89,6 +98,7 @@ export class MCPApprovalGate {
       purpose: "step_up",
       summary: `Allow MCP tool ${toolName}`,
       action,
+      preview,
     });
     await this.options.notify({
       toolName,
@@ -119,17 +129,18 @@ export class MCPApprovalGate {
     }
 
     const liveAction = await this.action(
-      toolName, operation, arguments_, actionId, now, ttl, clientId, resource,
+      toolName, operation, arguments_, config.effect, actionId, now, ttl, clientId, resource,
     );
     const result = await consume(store, issued.deviceCode, clientId, liveAction);
     if (result.status !== "approved") throwApprovalResult(result);
-    return await handler(arguments_);
+    return await handler(snapshot);
   }
 
   private async action(
     toolName: string,
     operation: string,
     arguments_: Record<string, unknown>,
+    effect: MCPRank,
     actionId: string,
     now: number,
     ttl: number,
@@ -144,7 +155,7 @@ export class MCPApprovalGate {
       resource,
       target: toolName,
       payload_digest: await sha256Hex(canonicalize(arguments_)),
-      effects: [],
+      effects: [effect],
       created_at: now,
       expires_at: now + ttl,
     };
@@ -166,12 +177,18 @@ function throwApprovalResult(result: PollResult): never {
 
 export function requiresApproval<T>(
   gate: MCPApprovalGate,
-  config: { toolName: string; effect: MCPRank; operation?: string },
+  config: {
+    toolName: string;
+    effect: MCPRank;
+    operation?: string;
+    preview: MCPPreviewFactory;
+  },
   handler: (arguments_: Record<string, unknown>) => T | Promise<T>,
 ): (arguments_: Record<string, unknown>) => Promise<T> {
   return (arguments_) =>
     gate.execute(config.toolName, arguments_, handler, {
       effect: config.effect,
       operation: config.operation,
+      preview: config.preview,
     });
 }
