@@ -197,10 +197,23 @@ class InvalidGrant:
     pass
 
 
-PollResult = Approved | Pending | SlowDown | Denied | Expired | InvalidGrant
+@dataclass
+class ActionMismatch:
+    """The approval was bound to a different action than the one presented.
+
+    The approval IS consumed (fail closed): a materially changed action always
+    requires a fresh human approval. Never execute when this is returned.
+    """
+
+    expected_digest: str
+    actual_digest: str | None
+
+
+PollResult = Approved | Pending | SlowDown | Denied | Expired | InvalidGrant | ActionMismatch
 
 __all__ = [
     "REV_LABELS",
+    "ActionMismatch",
     "Approved",
     "Denied",
     "DeviceSession",

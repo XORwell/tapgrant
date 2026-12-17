@@ -2,12 +2,77 @@
   "version": "0.1.0",
   "normalization_vectors": [
     {
-      "inputs": ["k7m9 p4q2", "K7M9-P4Q2", "k7m9p4q2", "  k7m9-p4q2  "],
+      "inputs": [
+        "k7m9 p4q2",
+        "K7M9-P4Q2",
+        "k7m9p4q2",
+        "  k7m9-p4q2  "
+      ],
       "expected": "K7M9P4Q2"
     },
     {
-      "inputs": ["bcd-fgh", "BCD FGH", "bcdfgh", " b c d - f g h "],
+      "inputs": [
+        "bcd-fgh",
+        "BCD FGH",
+        "bcdfgh",
+        " b c d - f g h "
+      ],
       "expected": "BCDFGH"
+    }
+  ],
+  "action_vectors": [
+    {
+      "descriptor": {
+        "version": 1,
+        "action_id": "act_01",
+        "action_type": "email",
+        "operation": "send",
+        "client_id": "cli_1",
+        "resource": "https://example.com/mcp",
+        "agent_id": "agent-007",
+        "target": "user@example.com",
+        "parameters": {
+          "subject": "Hello",
+          "priority": 1,
+          "cc": [
+            "a@x.co",
+            "b@x.co"
+          ]
+        },
+        "payload_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "effects": [
+          "send"
+        ],
+        "created_at": 1700000000,
+        "expires_at": 1700000300
+      },
+      "canonical": "{\"action_id\":\"act_01\",\"action_type\":\"email\",\"agent_id\":\"agent-007\",\"client_id\":\"cli_1\",\"created_at\":1700000000,\"effects\":[\"send\"],\"expires_at\":1700000300,\"operation\":\"send\",\"parameters\":{\"cc\":[\"a@x.co\",\"b@x.co\"],\"priority\":1,\"subject\":\"Hello\"},\"payload_digest\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"resource\":\"https://example.com/mcp\",\"target\":\"user@example.com\",\"version\":1}",
+      "digest": "dbd00ecb9cbb3d8592d51aaa00dc5aa7159fa71e897929275ef9870154c3be27"
+    },
+    {
+      "descriptor": {
+        "version": 1,
+        "action_id": "act_02",
+        "action_type": "payment",
+        "operation": "transfer",
+        "client_id": "cli_2",
+        "resource": "https://bank.example/api",
+        "parameters": {
+          "amount_minor": 5000,
+          "currency": "EUR",
+          "unicode": "héllo ✓",
+          "nested": {
+            "b": 1,
+            "a": [
+              true,
+              null
+            ]
+          }
+        },
+        "created_at": 1700000000
+      },
+      "canonical": "{\"action_id\":\"act_02\",\"action_type\":\"payment\",\"client_id\":\"cli_2\",\"created_at\":1700000000,\"effects\":[],\"operation\":\"transfer\",\"parameters\":{\"amount_minor\":5000,\"currency\":\"EUR\",\"nested\":{\"a\":[true,null],\"b\":1},\"unicode\":\"héllo ✓\"},\"resource\":\"https://bank.example/api\",\"version\":1}",
+      "digest": "4151c7a762518e3b5995338ba8b7ed7c9d8d7b3f3451bfce0c82798ffd5d993d"
     }
   ],
   "scenarios": [
@@ -38,23 +103,38 @@
         },
         {
           "op": "open_link",
-          "args": { "now": 1010 },
-          "expect": { "ok": true }
+          "args": {
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "approve",
           "args": {
-            "payload": { "access_token": "tok_happy_1", "person_id": "person_1" },
+            "payload": {
+              "access_token": "tok_happy_1",
+              "person_id": "person_1"
+            },
             "now": 1015
           },
-          "expect": { "ok": true }
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_1", "now": 1020 },
+          "args": {
+            "client_id": "cli_1",
+            "now": 1020
+          },
           "expect": {
             "result": "approved",
-            "payload": { "access_token": "tok_happy_1", "person_id": "person_1" }
+            "payload": {
+              "access_token": "tok_happy_1",
+              "person_id": "person_1"
+            }
           }
         }
       ]
@@ -73,17 +153,27 @@
             "verification_uri": "https://example.com/connect",
             "now": 1000
           },
-          "expect": { "has_link_secret": true }
+          "expect": {
+            "has_link_secret": true
+          }
         },
         {
           "op": "open_link",
-          "args": { "now": 1005 },
-          "expect": { "ok": true }
+          "args": {
+            "now": 1005
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "open_link",
-          "args": { "now": 1006 },
-          "expect": { "ok": false }
+          "args": {
+            "now": 1006
+          },
+          "expect": {
+            "ok": false
+          }
         }
       ]
     },
@@ -101,27 +191,47 @@
             "verification_uri": "https://example.com/connect",
             "now": 1000
           },
-          "expect": { "has_device_code": true }
+          "expect": {
+            "has_device_code": true
+          }
         },
         {
           "op": "open_link",
-          "args": { "now": 1005 },
-          "expect": { "ok": true }
+          "args": {
+            "now": 1005
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "deny",
-          "args": { "now": 1010 },
-          "expect": { "ok": true }
+          "args": {
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_1", "now": 1015 },
-          "expect": { "result": "denied" }
+          "args": {
+            "client_id": "cli_1",
+            "now": 1015
+          },
+          "expect": {
+            "result": "denied"
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_1", "now": 1020 },
-          "expect": { "result": "invalid_grant" }
+          "args": {
+            "client_id": "cli_1",
+            "now": 1020
+          },
+          "expect": {
+            "result": "invalid_grant"
+          }
         }
       ]
     },
@@ -139,27 +249,51 @@
             "verification_uri": "https://example.com/connect",
             "now": 1000
           },
-          "expect": { "interval": 5 }
+          "expect": {
+            "interval": 5
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_1", "now": 1000 },
-          "expect": { "result": "pending" }
+          "args": {
+            "client_id": "cli_1",
+            "now": 1000
+          },
+          "expect": {
+            "result": "pending"
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_1", "now": 1002 },
-          "expect": { "result": "slow_down", "interval": 10 }
+          "args": {
+            "client_id": "cli_1",
+            "now": 1002
+          },
+          "expect": {
+            "result": "slow_down",
+            "interval": 10
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_1", "now": 1008 },
-          "expect": { "result": "slow_down", "interval": 15 }
+          "args": {
+            "client_id": "cli_1",
+            "now": 1008
+          },
+          "expect": {
+            "result": "slow_down",
+            "interval": 15
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_1", "now": 1023 },
-          "expect": { "result": "pending" }
+          "args": {
+            "client_id": "cli_1",
+            "now": 1023
+          },
+          "expect": {
+            "result": "pending"
+          }
         }
       ]
     },
@@ -177,27 +311,53 @@
             "verification_uri": "https://example.com/connect",
             "now": 1000
           },
-          "expect": { "has_device_code": true }
+          "expect": {
+            "has_device_code": true
+          }
         },
         {
           "op": "open_link",
-          "args": { "now": 1005 },
-          "expect": { "ok": true }
+          "args": {
+            "now": 1005
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "approve",
-          "args": { "payload": { "access_token": "tok_once" }, "now": 1010 },
-          "expect": { "ok": true }
+          "args": {
+            "payload": {
+              "access_token": "tok_once"
+            },
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_1", "now": 1015 },
-          "expect": { "result": "approved", "payload": { "access_token": "tok_once" } }
+          "args": {
+            "client_id": "cli_1",
+            "now": 1015
+          },
+          "expect": {
+            "result": "approved",
+            "payload": {
+              "access_token": "tok_once"
+            }
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_1", "now": 1020 },
-          "expect": { "result": "invalid_grant" }
+          "args": {
+            "client_id": "cli_1",
+            "now": 1020
+          },
+          "expect": {
+            "result": "invalid_grant"
+          }
         }
       ]
     },
@@ -215,32 +375,64 @@
             "verification_uri": "https://example.com/connect",
             "now": 1000
           },
-          "expect": { "has_device_code": true }
+          "expect": {
+            "has_device_code": true
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_attacker", "now": 1005 },
-          "expect": { "result": "invalid_grant" }
+          "args": {
+            "client_id": "cli_attacker",
+            "now": 1005
+          },
+          "expect": {
+            "result": "invalid_grant"
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_real", "now": 1005 },
-          "expect": { "result": "pending" }
+          "args": {
+            "client_id": "cli_real",
+            "now": 1005
+          },
+          "expect": {
+            "result": "pending"
+          }
         },
         {
           "op": "approve",
-          "args": { "payload": { "access_token": "tok_real" }, "now": 1010 },
-          "expect": { "ok": true }
+          "args": {
+            "payload": {
+              "access_token": "tok_real"
+            },
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_attacker", "now": 1015 },
-          "expect": { "result": "invalid_grant" }
+          "args": {
+            "client_id": "cli_attacker",
+            "now": 1015
+          },
+          "expect": {
+            "result": "invalid_grant"
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_real", "now": 1015 },
-          "expect": { "result": "approved", "payload": { "access_token": "tok_real" } }
+          "args": {
+            "client_id": "cli_real",
+            "now": 1015
+          },
+          "expect": {
+            "result": "approved",
+            "payload": {
+              "access_token": "tok_real"
+            }
+          }
         }
       ]
     },
@@ -258,27 +450,50 @@
             "verification_uri": "https://example.com/connect",
             "now": 1000
           },
-          "expect": { "expires_in": 600 }
+          "expect": {
+            "expires_in": 600
+          }
         },
         {
           "op": "open_link",
-          "args": { "now": 1600 },
-          "expect": { "ok": false }
+          "args": {
+            "now": 1600
+          },
+          "expect": {
+            "ok": false
+          }
         },
         {
           "op": "approve",
-          "args": { "payload": { "access_token": "tok_late" }, "now": 1600 },
-          "expect": { "ok": false }
+          "args": {
+            "payload": {
+              "access_token": "tok_late"
+            },
+            "now": 1600
+          },
+          "expect": {
+            "ok": false
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_1", "now": 1600 },
-          "expect": { "result": "expired" }
+          "args": {
+            "client_id": "cli_1",
+            "now": 1600
+          },
+          "expect": {
+            "result": "expired"
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_1", "now": 1605 },
-          "expect": { "result": "invalid_grant" }
+          "args": {
+            "client_id": "cli_1",
+            "now": 1605
+          },
+          "expect": {
+            "result": "invalid_grant"
+          }
         }
       ]
     },
@@ -305,28 +520,56 @@
         },
         {
           "op": "open_link",
-          "args": { "link_secret": "tgv_should_be_rejected", "now": 1005 },
-          "expect": { "ok": false }
+          "args": {
+            "link_secret": "tgv_should_be_rejected",
+            "now": 1005
+          },
+          "expect": {
+            "ok": false
+          }
         },
         {
           "op": "lookup_user_code",
-          "args": { "variant": "lower_space" },
-          "expect": { "found": true }
+          "args": {
+            "variant": "lower_space"
+          },
+          "expect": {
+            "found": true
+          }
         },
         {
           "op": "lookup_user_code",
-          "args": { "variant": "no_dash" },
-          "expect": { "found": true }
+          "args": {
+            "variant": "no_dash"
+          },
+          "expect": {
+            "found": true
+          }
         },
         {
           "op": "approve",
-          "args": { "payload": { "access_token": "tok_typed" }, "now": 1010 },
-          "expect": { "ok": true }
+          "args": {
+            "payload": {
+              "access_token": "tok_typed"
+            },
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_1", "now": 1015 },
-          "expect": { "result": "approved", "payload": { "access_token": "tok_typed" } }
+          "args": {
+            "client_id": "cli_1",
+            "now": 1015
+          },
+          "expect": {
+            "result": "approved",
+            "payload": {
+              "access_token": "tok_typed"
+            }
+          }
         }
       ]
     },
@@ -357,18 +600,37 @@
         },
         {
           "op": "open_link",
-          "args": { "now": 1005 },
-          "expect": { "ok": true }
+          "args": {
+            "now": 1005
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "approve",
-          "args": { "payload": { "step_up_ticket": "tkt_1" }, "now": 1010 },
-          "expect": { "ok": true }
+          "args": {
+            "payload": {
+              "step_up_ticket": "tkt_1"
+            },
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_1", "now": 1015 },
-          "expect": { "result": "approved", "payload": { "step_up_ticket": "tkt_1" } }
+          "args": {
+            "client_id": "cli_1",
+            "now": 1015
+          },
+          "expect": {
+            "result": "approved",
+            "payload": {
+              "step_up_ticket": "tkt_1"
+            }
+          }
         }
       ]
     },
@@ -386,32 +648,64 @@
             "verification_uri": "https://example.com/connect",
             "now": 1000
           },
-          "expect": { "has_device_code": true }
+          "expect": {
+            "has_device_code": true
+          }
         },
         {
           "op": "open_link",
-          "args": { "now": 1005 },
-          "expect": { "ok": true }
+          "args": {
+            "now": 1005
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "approve",
-          "args": { "payload": { "access_token": "tok_original" }, "now": 1010 },
-          "expect": { "ok": true }
+          "args": {
+            "payload": {
+              "access_token": "tok_original"
+            },
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "deny",
-          "args": { "now": 1012 },
-          "expect": { "ok": false }
+          "args": {
+            "now": 1012
+          },
+          "expect": {
+            "ok": false
+          }
         },
         {
           "op": "approve",
-          "args": { "payload": { "access_token": "tok_overwritten" }, "now": 1013 },
-          "expect": { "ok": false }
+          "args": {
+            "payload": {
+              "access_token": "tok_overwritten"
+            },
+            "now": 1013
+          },
+          "expect": {
+            "ok": false
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_1", "now": 1015 },
-          "expect": { "result": "approved", "payload": { "access_token": "tok_original" } }
+          "args": {
+            "client_id": "cli_1",
+            "now": 1015
+          },
+          "expect": {
+            "result": "approved",
+            "payload": {
+              "access_token": "tok_original"
+            }
+          }
         }
       ]
     },
@@ -429,32 +723,58 @@
             "verification_uri": "https://example.com/connect",
             "now": 1000
           },
-          "expect": { "has_link_secret": true }
+          "expect": {
+            "has_link_secret": true
+          }
         },
         {
           "op": "open_link",
-          "args": { "now": 1005 },
-          "expect": { "ok": true }
+          "args": {
+            "now": 1005
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "verify_seat",
-          "args": { "now": 1006 },
-          "expect": { "ok": true }
+          "args": {
+            "now": 1006
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "verify_seat",
-          "args": { "seat": "tgs_wrong_seat_secret", "now": 1006 },
-          "expect": { "ok": false }
+          "args": {
+            "seat": "tgs_wrong_seat_secret",
+            "now": 1006
+          },
+          "expect": {
+            "ok": false
+          }
         },
         {
           "op": "approve",
-          "args": { "payload": { "access_token": "tok_seated" }, "now": 1010 },
-          "expect": { "ok": true }
+          "args": {
+            "payload": {
+              "access_token": "tok_seated"
+            },
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "verify_seat",
-          "args": { "now": 1011 },
-          "expect": { "ok": false }
+          "args": {
+            "now": 1011
+          },
+          "expect": {
+            "ok": false
+          }
         }
       ]
     },
@@ -465,23 +785,39 @@
       "steps": [
         {
           "op": "normalize_user_code",
-          "args": { "input": "k7m9 p4q2" },
-          "expect": { "output": "K7M9P4Q2" }
+          "args": {
+            "input": "k7m9 p4q2"
+          },
+          "expect": {
+            "output": "K7M9P4Q2"
+          }
         },
         {
           "op": "normalize_user_code",
-          "args": { "input": "K7M9-P4Q2" },
-          "expect": { "output": "K7M9P4Q2" }
+          "args": {
+            "input": "K7M9-P4Q2"
+          },
+          "expect": {
+            "output": "K7M9P4Q2"
+          }
         },
         {
           "op": "normalize_user_code",
-          "args": { "input": "k7m9p4q2" },
-          "expect": { "output": "K7M9P4Q2" }
+          "args": {
+            "input": "k7m9p4q2"
+          },
+          "expect": {
+            "output": "K7M9P4Q2"
+          }
         },
         {
           "op": "normalize_user_code",
-          "args": { "input": "  bcd - fgh  " },
-          "expect": { "output": "BCDFGH" }
+          "args": {
+            "input": "  bcd - fgh  "
+          },
+          "expect": {
+            "output": "BCDFGH"
+          }
         }
       ]
     },
@@ -499,37 +835,409 @@
             "verification_uri": "https://example.com/connect",
             "now": 1000
           },
-          "expect": { "has_link_secret": true }
+          "expect": {
+            "has_link_secret": true
+          }
         },
         {
           "op": "open_link",
-          "args": { "now": 1005 },
-          "expect": { "ok": true }
+          "args": {
+            "now": 1005
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "verify_seat",
-          "args": { "now": 1006 },
-          "expect": { "ok": true }
+          "args": {
+            "now": 1006
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "deny",
-          "args": { "now": 1010 },
-          "expect": { "ok": true }
+          "args": {
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
         },
         {
           "op": "verify_seat",
-          "args": { "now": 1011 },
-          "expect": { "ok": false }
+          "args": {
+            "now": 1011
+          },
+          "expect": {
+            "ok": false
+          }
         },
         {
           "op": "approve",
-          "args": { "payload": { "access_token": "tok_never" }, "now": 1012 },
-          "expect": { "ok": false }
+          "args": {
+            "payload": {
+              "access_token": "tok_never"
+            },
+            "now": 1012
+          },
+          "expect": {
+            "ok": false
+          }
         },
         {
           "op": "poll",
-          "args": { "client_id": "cli_1", "now": 1015 },
-          "expect": { "result": "denied" }
+          "args": {
+            "client_id": "cli_1",
+            "now": 1015
+          },
+          "expect": {
+            "result": "denied"
+          }
+        }
+      ]
+    }
+  ],
+  "action_scenarios": [
+    {
+      "id": "action_binding_happy_path",
+      "description": "Bound action: start -> approve -> consume with same action succeeds exactly once",
+      "policy": "step_up",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_1",
+            "scope": "send",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "purpose": "step_up",
+            "now": 1000,
+            "action": {
+              "version": 1,
+              "action_id": "act_bind_1",
+              "action_type": "email",
+              "operation": "send",
+              "client_id": "cli_1",
+              "resource": "https://example.com/api",
+              "target": "user@example.com",
+              "parameters": {
+                "subject": "Hello"
+              },
+              "effects": [
+                "send"
+              ],
+              "created_at": 1000,
+              "expires_at": 2000
+            }
+          },
+          "expect": {
+            "has_action_digest": true,
+            "expires_in": 300
+          }
+        },
+        {
+          "op": "open_link",
+          "args": {
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "approve",
+          "args": {
+            "payload": {
+              "ticket": "tkt_1"
+            },
+            "now": 1015
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "consume",
+          "args": {
+            "client_id": "cli_1",
+            "action": {
+              "version": 1,
+              "action_id": "act_bind_1",
+              "action_type": "email",
+              "operation": "send",
+              "client_id": "cli_1",
+              "resource": "https://example.com/api",
+              "target": "user@example.com",
+              "parameters": {
+                "subject": "Hello"
+              },
+              "effects": [
+                "send"
+              ],
+              "created_at": 1000,
+              "expires_at": 2000
+            },
+            "now": 1020
+          },
+          "expect": {
+            "result": "approved",
+            "payload": {
+              "ticket": "tkt_1"
+            }
+          }
+        },
+        {
+          "op": "consume",
+          "args": {
+            "client_id": "cli_1",
+            "action": {
+              "version": 1,
+              "action_id": "act_bind_1",
+              "action_type": "email",
+              "operation": "send",
+              "client_id": "cli_1",
+              "resource": "https://example.com/api",
+              "target": "user@example.com",
+              "parameters": {
+                "subject": "Hello"
+              },
+              "effects": [
+                "send"
+              ],
+              "created_at": 1000,
+              "expires_at": 2000
+            },
+            "now": 1021
+          },
+          "expect": {
+            "result": "invalid_grant"
+          }
+        }
+      ]
+    },
+    {
+      "id": "action_binding_tamper_detected",
+      "description": "Changing the bound action after approval yields action_mismatch and burns the grant",
+      "policy": "step_up",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_1",
+            "scope": "send",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "purpose": "step_up",
+            "now": 1000,
+            "action": {
+              "version": 1,
+              "action_id": "act_bind_1",
+              "action_type": "email",
+              "operation": "send",
+              "client_id": "cli_1",
+              "resource": "https://example.com/api",
+              "target": "user@example.com",
+              "parameters": {
+                "subject": "Hello"
+              },
+              "effects": [
+                "send"
+              ],
+              "created_at": 1000,
+              "expires_at": 2000
+            }
+          },
+          "expect": {
+            "has_action_digest": true,
+            "expires_in": 300
+          }
+        },
+        {
+          "op": "open_link",
+          "args": {
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "approve",
+          "args": {
+            "payload": {
+              "ticket": "tkt_2"
+            },
+            "now": 1015
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "consume",
+          "args": {
+            "client_id": "cli_1",
+            "action": {
+              "version": 1,
+              "action_id": "act_bind_1",
+              "action_type": "email",
+              "operation": "send",
+              "client_id": "cli_1",
+              "resource": "https://example.com/api",
+              "target": "attacker@evil.example",
+              "parameters": {
+                "subject": "Hello"
+              },
+              "effects": [
+                "send"
+              ],
+              "created_at": 1000,
+              "expires_at": 2000
+            },
+            "now": 1020
+          },
+          "expect": {
+            "result": "action_mismatch"
+          }
+        },
+        {
+          "op": "poll",
+          "args": {
+            "client_id": "cli_1",
+            "now": 1021
+          },
+          "expect": {
+            "result": "invalid_grant"
+          }
+        }
+      ]
+    },
+    {
+      "id": "action_binding_requires_action",
+      "description": "Bound sessions require the action at consumption; omitting it fails closed",
+      "policy": "step_up",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_1",
+            "scope": "send",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "purpose": "step_up",
+            "now": 1000,
+            "action": {
+              "version": 1,
+              "action_id": "act_bind_1",
+              "action_type": "email",
+              "operation": "send",
+              "client_id": "cli_1",
+              "resource": "https://example.com/api",
+              "target": "user@example.com",
+              "parameters": {
+                "subject": "Hello"
+              },
+              "effects": [
+                "send"
+              ],
+              "created_at": 1000,
+              "expires_at": 2000
+            }
+          },
+          "expect": {
+            "has_action_digest": true,
+            "expires_in": 300
+          }
+        },
+        {
+          "op": "open_link",
+          "args": {
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "approve",
+          "args": {
+            "payload": {
+              "ticket": "tkt_3"
+            },
+            "now": 1015
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "consume",
+          "args": {
+            "client_id": "cli_1",
+            "now": 1020
+          },
+          "expect": {
+            "result": "action_mismatch"
+          }
+        }
+      ]
+    },
+    {
+      "id": "action_binding_unbound_legacy",
+      "description": "Sessions started without an action descriptor behave exactly as before when consumed",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_1",
+            "scope": "send",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "purpose": "step_up",
+            "now": 1000
+          },
+          "expect": {
+            "has_action_digest": false,
+            "expires_in": 600
+          }
+        },
+        {
+          "op": "open_link",
+          "args": {
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "approve",
+          "args": {
+            "payload": {
+              "access_token": "tok_legacy"
+            },
+            "now": 1015
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "consume",
+          "args": {
+            "client_id": "cli_1",
+            "now": 1020
+          },
+          "expect": {
+            "result": "approved",
+            "payload": {
+              "access_token": "tok_legacy"
+            }
+          }
         }
       ]
     }

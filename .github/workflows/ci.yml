@@ -35,7 +35,7 @@ jobs:
         with:
           node-version: "22"
       - name: Run TypeScript conformance and HTTP tests
-        run: node --experimental-strip-types --test ts/test/conformance.test.ts
+        run: node --experimental-strip-types --test ts/test/conformance.test.ts ts/test/action.test.ts
 
   docker:
     name: Docker sidecar build

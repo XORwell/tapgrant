@@ -24,6 +24,24 @@ export const DEFAULTS = {
   "query_param": "c"
 } as const;
 
+export const ACTION_DESCRIPTOR = {
+  "version": 1,
+  "required_fields": [
+    "action_id",
+    "action_type",
+    "operation",
+    "client_id",
+    "resource"
+  ],
+  "optional_fields": [
+    "agent_id",
+    "target",
+    "payload_digest",
+    "expires_at"
+  ],
+  "canonicalization": "RFC 8785 (JCS) restricted subset: no floats; object keys sorted by Unicode code point; monetary values as integer minor units plus currency string"
+} as const;
+
 export const LINK_MODES = ["single_use", "multi_use", "none"] as const;
 export const CODE_MODES = ["none", "compare_only", "type_in"] as const;
 export const GRANT_PURPOSES = ["connect", "step_up"] as const;

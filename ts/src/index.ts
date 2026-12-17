@@ -35,6 +35,7 @@ export {
   approve,
   base64UrlEncode,
   constantTimeEqual,
+  consume,
   currentTimestamp,
   decide,
   deny,
@@ -49,8 +50,22 @@ export {
   recordSessionCodeFailure,
   sha256Hex,
   startDevice,
+  verifyAction,
   type StartDeviceOptions,
 } from "./core.ts";
+export {
+  ACTION_DESCRIPTOR_VERSION,
+  ActionBindingError,
+  actionDigest,
+  canonicalize,
+  canonicalizeDescriptor,
+  descriptorDigest,
+  descriptorFromDict,
+  descriptorIsExpired,
+  descriptorToDict,
+  digestsMatch,
+  type ActionDescriptor,
+} from "./action.ts";
 export {
   escapeHtml,
   renderApprovalPage,

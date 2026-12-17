@@ -22,7 +22,9 @@ from ._spec import (
     USER_CODE_LENGTH,
     USER_CODE_SEPARATOR,
 )
+from .action import ActionDescriptor, digests_match
 from .models import (
+    ActionMismatch,
     Approved,
     Denied,
     DeviceSession,
@@ -86,16 +88,27 @@ def start(
     effects: list[Effect] | None = None,
     purpose: GrantPurpose = "connect",
     summary: str | None = None,
+    action: ActionDescriptor | None = None,
 ) -> tuple[str, str, dict[str, Any]]:
     """Begin a new device authorization session.
 
     `scope` stays RFC 8628-compatible. `effects` are the human-readable
     consequences shown on the approval page. `purpose` is
     ``connect`` (standing access) or ``step_up`` (one irreversible action).
+    `action` optionally binds the approval to one exact immutable action
+    (see :mod:`tapgrant.action`); its digest is stored on the session and
+    echoed in the response as ``action_digest``.
 
     Returns (device_code, link_secret, public_response_dict).
     """
     now = now if now is not None else _now()
+    if action is not None:
+        if action.client_id != client_id:
+            raise ValueError("action.client_id must match the session client_id")
+        if action.resource != resource:
+            raise ValueError("action.resource must match the session resource")
+        if action.is_expired(now):
+            raise ValueError("action descriptor is already expired")
     device_code = _random_token(policy.device_code_prefix, DEFAULT_DEVICE_CODE_BYTES)
     if policy.link_mode != "none":
         link_secret = _random_token(policy.link_secret_prefix, DEFAULT_LINK_SECRET_BYTES)
@@ -112,6 +125,9 @@ def start(
         meta["summary"] = summary
     if effects:
         meta["effects"] = [effect.to_dict() for effect in effects]
+    if action is not None:
+        meta["action"] = action.to_dict()
+        meta["action_digest"] = action.digest()
 
     session = DeviceSession(
         device_hash=_hash(device_code),
@@ -140,6 +156,8 @@ def start(
         response["verification_uri_complete"] = f"{verification_uri}{sep}{urlencode({DEFAULT_QUERY_PARAM: link_secret})}"
     if policy.code_mode != "none":
         response["user_code"] = user_code
+    if action is not None:
+        response["action_digest"] = meta["action_digest"]
     return device_code, link_secret, response
 
 
@@ -298,3 +316,62 @@ def poll(
         session.polled_at = now
         updated = store.update(session)
         return InvalidGrant() if updated is False else Pending()
+
+
+def _session_action_digest(session: DeviceSession) -> str | None:
+    digest = session.meta.get("action_digest")
+    return str(digest) if isinstance(digest, str) and digest else None
+
+
+def verify_action(
+    session: DeviceSession,
+    action: ActionDescriptor,
+    now: int | None = None,
+) -> bool:
+    """Check that an approved session is bound to exactly this action.
+
+    Returns False when the session has no binding, the descriptor is expired,
+    or any bound field differs (constant-time digest comparison).
+    """
+    expected = _session_action_digest(session)
+    if expected is None:
+        return False
+    if action.is_expired(now):
+        return False
+    return digests_match(expected, action.digest())
+
+
+def consume(
+    store: DeviceStore,
+    device_code: str,
+    client_id: str,
+    action: ActionDescriptor | dict[str, Any] | None = None,
+    now: int | None = None,
+) -> PollResult:
+    """Poll and consume an approved grant, verifying exact action binding.
+
+    Behaves like :func:`poll` for unbound sessions. When the session was
+    started with an action descriptor, the caller MUST present the same
+    action: a digest mismatch yields :class:`ActionMismatch` and the approval
+    is consumed (fail closed) so it cannot be replayed against a mutated
+    action. Expired, denied, cancelled and previously consumed approvals
+    behave exactly as in :func:`poll`.
+    """
+    now = now if now is not None else _now()
+    if action is not None and not isinstance(action, ActionDescriptor):
+        action = ActionDescriptor.from_dict(action)
+    result = poll(store, device_code, client_id, now=now)
+    if not isinstance(result, Approved):
+        return result
+    expected = _session_action_digest(result.session)
+    if expected is None:
+        # Unbound session: legacy behavior, consumption already atomic via poll().
+        return result
+    if action is None:
+        return ActionMismatch(expected_digest=expected, actual_digest=None)
+    if action.is_expired(now):
+        return ActionMismatch(expected_digest=expected, actual_digest=None)
+    actual = action.digest()
+    if not digests_match(expected, actual):
+        return ActionMismatch(expected_digest=expected, actual_digest=actual)
+    return result

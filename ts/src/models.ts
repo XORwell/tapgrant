@@ -254,7 +254,8 @@ export type PollResult =
   | { status: "slow_down"; interval: number }
   | { status: "denied" }
   | { status: "expired" }
-  | { status: "invalid_grant" };
+  | { status: "invalid_grant" }
+  | { status: "action_mismatch"; expectedDigest: string; actualDigest: string | null };
 
 export interface ApprovalContext {
   session: DeviceSession;
