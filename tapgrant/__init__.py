@@ -18,6 +18,14 @@ from .models import (
     Policy,
     SlowDown,
 )
+from .receipt import (
+    HmacSha256Provider,
+    Receipt,
+    ReceiptError,
+    approver_reference_for,
+    issue_receipt,
+    verify_receipt,
+)
 from .store import AtomicDeviceStore, DeviceStore, StoreFullError
 from .stores import MemoryStore, SQLiteStore
 
@@ -34,21 +42,26 @@ __all__ = [
     "DeviceStore",
     "Effect",
     "Expired",
+    "HmacSha256Provider",
     "InvalidGrant",
     "MemoryStore",
     "Pending",
     "Policy",
+    "Receipt",
+    "ReceiptError",
     "SQLiteStore",
     "SlowDown",
     "StoreFullError",
     "TapGrant",
     "action_digest",
     "approve",
+    "approver_reference_for",
     "canonicalize",
     "consume",
     "deny",
     "get_seated",
     "guide",
+    "issue_receipt",
     "make_user_code",
     "open_link",
     "payload_sha256",
@@ -57,4 +70,5 @@ __all__ = [
     "qr",
     "start",
     "verify_action",
+    "verify_receipt",
 ]

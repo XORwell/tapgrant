@@ -101,6 +101,20 @@ def test_conformance_action_vectors() -> None:
         assert reparsed.digest() == vector["digest"]
 
 
+def test_conformance_receipt_vectors() -> None:
+    """Receipt canonicalization must be byte-identical across languages."""
+    from tapgrant.receipt import Receipt
+
+    vectors = CONFORMANCE_DATA["receipt_vectors"]
+    assert len(vectors) >= 1
+    for vector in vectors:
+        receipt = Receipt.from_dict(vector["receipt"])
+        assert receipt.canonical() == vector["canonical"]
+        assert receipt.digest() == vector["digest"]
+        reparsed = Receipt.from_dict(json.loads(vector["canonical"]))
+        assert reparsed.digest() == vector["digest"]
+
+
 @pytest.mark.parametrize("store_kind", ["memory", "sqlite"])
 @pytest.mark.parametrize(
     "scenario",

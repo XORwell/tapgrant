@@ -1241,5 +1241,26 @@
         }
       ]
     }
+  ],
+  "receipt_vectors": [
+    {
+      "receipt": {
+        "version": 1,
+        "receipt_id": "tgr_test1",
+        "decision": "approved",
+        "client_reference": "cli_1",
+        "resource": "https://example.com/mcp",
+        "approval_timestamp": 1700000100,
+        "action_id": "act_01",
+        "action_digest": "dbd00ecb9cbb3d8592d51aaa00dc5aa7159fa71e897929275ef9870154c3be27",
+        "approver_reference": "sha256:566e34e411cd13828c30111bb00435eb91ffa6821995e249fe71f8e082b1639c",
+        "agent_reference": "agent-007",
+        "policy_reference": "pol_stepup",
+        "expiration_timestamp": 1700000400,
+        "correlation_id": "corr_123"
+      },
+      "canonical": "{\"action_digest\":\"dbd00ecb9cbb3d8592d51aaa00dc5aa7159fa71e897929275ef9870154c3be27\",\"action_id\":\"act_01\",\"agent_reference\":\"agent-007\",\"approval_timestamp\":1700000100,\"approver_reference\":\"sha256:566e34e411cd13828c30111bb00435eb91ffa6821995e249fe71f8e082b1639c\",\"client_reference\":\"cli_1\",\"correlation_id\":\"corr_123\",\"decision\":\"approved\",\"expiration_timestamp\":1700000400,\"policy_reference\":\"pol_stepup\",\"receipt_id\":\"tgr_test1\",\"resource\":\"https://example.com/mcp\",\"version\":1}",
+      "digest": "68d03d4ecb111b4eb7a4c4a55828b196b75af0e034d55693163af821e3eafc8a"
+    }
   ]
 }
