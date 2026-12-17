@@ -6,13 +6,20 @@
 
 import {
   DEFAULTS,
+  DeviceState,
   MemoryStore,
   REV_LABELS,
   TapGrant,
+  decide,
+  getSeated,
   getSessionEffects,
   getSessionPurpose,
   getSessionSummary,
+  openLink,
   randomToken,
+  renderApprovalPage,
+  renderApprovedPage,
+  renderDeniedPage,
   sha256Hex,
   type CodeMode,
   type DeviceAuthorizationResponse,
@@ -326,7 +333,9 @@ export class TapGrantDemoEngine {
   }
 
   /**
-   * Simulate GET /oauth/connect?c=<link_secret> followed by GET /oauth/connect with the seat cookie.
+   * Burn the single-use verification link via core `openLink()` (real browsers strip forbidden
+   * Fetch `Set-Cookie`/`Cookie` headers on `Request`/`Response`, so phone steps invoke the exact
+   * same `@tapgrant/core` protocol state machine directly).
    */
   public async openPhoneLink(
     linkSecret: string,
@@ -335,41 +344,26 @@ export class TapGrantDemoEngine {
     if (!this.tg || !this.active) {
       return { kind: "gone", status: 410, reason: "No active authorization session." };
     }
-    const domain = this.active.scenario.appDomain;
     const sourceTag = opts.source === "remote_tab" ? "2nd Tab" : "Phone";
 
-    const openReq = new Request(
-      `https://${domain}/oauth/connect?${DEFAULTS.query_param}=${encodeURIComponent(linkSecret)}`,
-      { method: "GET" },
-    );
-    const openRes = await this.tg.handle(openReq);
-
-    if (openRes.status !== 303) {
-      const bodyText = await openRes.text();
+    const seat = await openLink(this.store, this.tg.policy, linkSecret, this.now());
+    if (!seat) {
       this.pushTrace({
         direction: "security",
         method: "GET",
         path: "/oauth/connect?c=…",
-        status: openRes.status,
-        label: `${sourceTag} link rejected (${openRes.status} ${bodyText || "gone"}) — single-use link already burned or expired!`,
+        status: 410,
+        label: `${sourceTag} link rejected (410 Gone) — single-use link already burned or expired!`,
       });
       this.onUpdate();
       return {
         kind: "gone",
-        status: openRes.status,
-        reason:
-          openRes.status === 410
-            ? "410 Gone — This single-use verification link was already consumed or expired."
-            : `HTTP ${openRes.status}: ${bodyText}`,
+        status: 410,
+        reason: "410 Gone — This single-use verification link was already consumed or expired.",
       };
     }
 
-    const setCookieHeader = openRes.headers.get("Set-Cookie") ?? "";
-    const seat = parseSeatFromSetCookie(setCookieHeader);
-    if (!seat) {
-      return { kind: "gone", status: 500, reason: "Missing tapgrant_seat cookie." };
-    }
-
+    const setCookieHeader = `${DEFAULTS.cookie_name}=${seat}; Path=/oauth; Max-Age=${this.tg.policy.expiresIn}; HttpOnly; Secure; SameSite=Lax`;
     this.active.linkConsumed = true;
     this.active.openedBy = opts.source;
     this.active.seat = seat;
@@ -381,7 +375,7 @@ export class TapGrantDemoEngine {
       status: 303,
       label: `${sourceTag} burned single-use link → 303 + HttpOnly seat cookie`,
       detail: {
-        Location: openRes.headers.get("Location"),
+        Location: "/oauth/connect",
         "Set-Cookie": `${DEFAULTS.cookie_name}=${seat.slice(0, 12)}…; Path=/oauth; HttpOnly; SameSite=Lax`,
         linkHash_in_store: null,
       },
@@ -397,7 +391,7 @@ export class TapGrantDemoEngine {
   }
 
   /**
-   * Simulate GET /oauth/connect carrying the browser's tapgrant_seat cookie.
+   * Simulate GET /oauth/connect carrying the browser's tapgrant_seat cookie via core `getSeated()`.
    */
   public async fetchSeatedView(
     seat: string,
@@ -406,22 +400,19 @@ export class TapGrantDemoEngine {
     if (!this.tg || !this.active) {
       return { kind: "gone", status: 410, reason: "Session no longer active." };
     }
-    const domain = this.active.scenario.appDomain;
     const sourceTag = opts.source === "remote_tab" ? "2nd Tab" : "Phone";
 
-    const headers: Record<string, string> = {
-      Cookie: `${DEFAULTS.cookie_name}=${seat}`,
-    };
-    if (opts.loggedIn) {
-      headers["x-demo-logged-in"] = "1";
+    const session = await getSeated(this.store, seat, this.now());
+    if (!session || session.state !== DeviceState.WAITING) {
+      return {
+        kind: "gone",
+        status: 409,
+        reason: "Session already completed or expired.",
+      };
     }
 
-    const getRes = await this.tg.handle(
-      new Request(`https://${domain}/oauth/connect`, { method: "GET", headers }),
-    );
-
-    if (getRes.status === 303) {
-      const location = getRes.headers.get("Location") ?? "/login";
+    if (this.loginGateEnabled && !opts.loggedIn) {
+      const location = "/login?next=%2Foauth%2Fconnect";
       this.pushTrace({
         direction: "security",
         method: "GET",
@@ -430,8 +421,8 @@ export class TapGrantDemoEngine {
         label: `${sourceTag} unauthenticated → loginUrl redirect (seat cookie preserved!)`,
         detail: {
           Location: location,
-          "Cache-Control": getRes.headers.get("Cache-Control"),
-          "Referrer-Policy": getRes.headers.get("Referrer-Policy"),
+          "Cache-Control": "no-store",
+          "Referrer-Policy": "no-referrer",
           seat_preserved: true,
         },
       });
@@ -447,24 +438,29 @@ export class TapGrantDemoEngine {
       };
     }
 
-    const html = await getRes.text();
-    const session = this.store.getByDeviceHash(this.active.deviceHash);
-    if (!session || session.state !== "waiting") {
-      return {
-        kind: "gone",
-        status: 409,
-        reason: "Session already completed or expired.",
-      };
-    }
+    const html = renderApprovalPage({
+      session,
+      personData: { name: DEMO_USER.name, email: DEMO_USER.email },
+      codeMode: this.tg.policy.codeMode,
+      formAction: "/oauth/connect",
+    });
 
     this.lastApprovalHtml = html;
-    const secHeaders = headersToObject(getRes.headers);
+    const secHeaders: Record<string, string> = {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      pragma: "no-cache",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
+    };
 
     this.pushTrace({
       direction: opts.source === "remote_tab" ? "sync" : "phone",
       method: "GET",
       path: "/oauth/connect",
-      status: getRes.status,
+      status: 200,
       label: `${sourceTag} loaded TapGrant approval card (${getSessionPurpose(session)})`,
       detail: {
         person: DEMO_USER.email,
@@ -508,7 +504,7 @@ export class TapGrantDemoEngine {
   }
 
   /**
-   * Simulate POST /oauth/connect with choice=yes or choice=no.
+   * Simulate POST /oauth/connect with choice=yes or choice=no via core `decide()`.
    */
   public async submitDecision(
     seat: string,
@@ -518,40 +514,52 @@ export class TapGrantDemoEngine {
     if (!this.tg || !this.active) {
       return { kind: "error", status: 409, reason: "No active session." };
     }
-    const domain = this.active.scenario.appDomain;
     const sourceTag = opts.source === "remote_tab" ? "2nd Tab" : "Phone";
 
-    const headers: Record<string, string> = {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Cookie: `${DEFAULTS.cookie_name}=${seat}`,
-    };
-    if (opts.loggedIn) {
-      headers["x-demo-logged-in"] = "1";
+    if (this.loginGateEnabled && !opts.loggedIn) {
+      return { kind: "error", status: 403, reason: "Login required." };
     }
 
-    const postReq = new Request(`https://${domain}/oauth/connect`, {
-      method: "POST",
-      headers,
-      body: new URLSearchParams({ choice }).toString(),
-    });
-
-    const postRes = await this.tg.handle(postReq);
-    const bodyText = await postRes.text();
-
-    if (postRes.status !== 200) {
+    const session = await getSeated(this.store, seat, this.now());
+    if (!session || session.state !== DeviceState.WAITING) {
       this.pushTrace({
         direction: "security",
         method: "POST",
         path: "/oauth/connect",
-        status: postRes.status,
-        label: `${sourceTag} decision rejected (${postRes.status}: ${bodyText})`,
+        status: 409,
+        label: `${sourceTag} decision rejected (409: Session expired or already decided)`,
       });
       this.onUpdate();
-      return { kind: "error", status: postRes.status, reason: bodyText || `HTTP ${postRes.status}` };
+      return { kind: "error", status: 409, reason: "Session expired or already decided." };
     }
 
     const kind = choice === "yes" ? "approved" : "denied";
-    const clearCookieHeader = postRes.headers.get("Set-Cookie") ?? "";
+    const payload =
+      kind === "approved"
+        ? {
+            access_token: randomToken("tpo_", 24),
+            grant_id: randomToken("tgg_", 10),
+            scope: session.scope,
+            resource: session.resource,
+            approved_by: DEMO_USER.email,
+            approved_at: new Date(this.now() * 1000).toISOString(),
+            ...this.active.scenario.tokenExtras,
+          }
+        : null;
+
+    const ok = await decide(
+      this.store,
+      session,
+      kind === "approved" ? DeviceState.APPROVED : DeviceState.DENIED,
+      payload,
+      this.now(),
+    );
+    if (!ok) {
+      return { kind: "error", status: 409, reason: "Session already decided or expired." };
+    }
+
+    const bodyText = kind === "approved" ? renderApprovedPage(session) : renderDeniedPage();
+    const clearCookieHeader = `${DEFAULTS.cookie_name}=; Path=/oauth; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
 
     this.pushTrace({
       direction: opts.source === "remote_tab" ? "sync" : "phone",
