@@ -22,6 +22,14 @@ import {
   type PollResult,
 } from "./models.ts";
 import type { DeviceStore } from "./store.ts";
+import {
+  descriptorDigest,
+  descriptorIsExpired,
+  descriptorToDict,
+  descriptorFromDict,
+  digestsMatch,
+  type ActionDescriptor,
+} from "./action.ts";
 
 const textEncoder = new TextEncoder();
 
@@ -156,6 +164,7 @@ export interface StartDeviceOptions {
   effects?: Effect[];
   purpose?: GrantPurpose;
   summary?: string;
+  action?: ActionDescriptor;
 }
 
 /**
@@ -167,6 +176,17 @@ export async function startDevice(
   options: StartDeviceOptions,
 ): Promise<IssuedDevice> {
   const now = options.now ?? currentTimestamp();
+  if (options.action) {
+    if (options.action.client_id !== options.clientId) {
+      throw new RangeError("action.client_id must match the session clientId");
+    }
+    if (options.action.resource !== options.resource) {
+      throw new RangeError("action.resource must match the session resource");
+    }
+    if (descriptorIsExpired(options.action, now)) {
+      throw new RangeError("action descriptor is already expired");
+    }
+  }
   const deviceCode = randomToken(policy.deviceCodePrefix, DEFAULTS.device_code_bytes);
 
   let linkSecret = "";
@@ -193,6 +213,10 @@ export async function startDevice(
       description: e.description ?? "",
       rev: e.rev,
     }));
+  }
+  if (options.action) {
+    meta["action"] = descriptorToDict(options.action);
+    meta["action_digest"] = await descriptorDigest(options.action);
   }
 
   const session: DeviceSession = {
@@ -230,6 +254,9 @@ export async function startDevice(
   }
   if (policy.codeMode !== "none") {
     response.user_code = userCode;
+  }
+  if (options.action) {
+    (response as { action_digest?: string }).action_digest = meta["action_digest"] as string;
   }
 
   return { deviceCode, linkSecret, response, session };
@@ -468,4 +495,65 @@ export async function poll(
   session.polledAt = ts;
   const updated = await store.update(session);
   return updated === false ? { status: "invalid_grant" } : { status: "pending" };
+}
+
+function sessionActionDigest(session: DeviceSession): string | null {
+  const digest = session.meta["action_digest"];
+  return typeof digest === "string" && digest.length > 0 ? digest : null;
+}
+
+/**
+ * Check that an approved session is bound to exactly this action.
+ * Returns false when the session has no binding, the descriptor is expired,
+ * or any bound field differs (constant-time digest comparison).
+ */
+export async function verifyAction(
+  session: DeviceSession,
+  action: ActionDescriptor,
+  now?: number,
+): Promise<boolean> {
+  const expected = sessionActionDigest(session);
+  if (expected === null) {
+    return false;
+  }
+  if (descriptorIsExpired(action, now)) {
+    return false;
+  }
+  return digestsMatch(expected, await descriptorDigest(action));
+}
+
+/**
+ * Poll and consume an approved grant, verifying exact action binding.
+ *
+ * Behaves like `poll` for unbound sessions. When the session was started with
+ * an action descriptor, the caller MUST present the same action: a digest
+ * mismatch yields `action_mismatch` and the approval is consumed (fail
+ * closed) so it cannot be replayed against a mutated action.
+ */
+export async function consume(
+  store: DeviceStore,
+  deviceCode: string,
+  clientId: string,
+  action?: ActionDescriptor | Record<string, unknown>,
+  now?: number,
+): Promise<PollResult> {
+  const ts = now ?? currentTimestamp();
+  const descriptor = action !== undefined ? descriptorFromDict(action) : undefined;
+  const result = await poll(store, deviceCode, clientId, ts);
+  if (result.status !== "approved") {
+    return result;
+  }
+  const expected = sessionActionDigest(result.session);
+  if (expected === null) {
+    // Unbound session: legacy behavior, consumption already atomic via poll().
+    return result;
+  }
+  if (descriptor === undefined || descriptorIsExpired(descriptor, ts)) {
+    return { status: "action_mismatch", expectedDigest: expected, actualDigest: null };
+  }
+  const actual = await descriptorDigest(descriptor);
+  if (!digestsMatch(expected, actual)) {
+    return { status: "action_mismatch", expectedDigest: expected, actualDigest: actual };
+  }
+  return result;
 }

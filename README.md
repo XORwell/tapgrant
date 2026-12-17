@@ -637,6 +637,45 @@ _, _, step = core.start(
 
 `purpose=connect` is standing access. `purpose=step_up` is a short-lived single-action approval (`Policy.step_up()` defaults to 5 minutes, no user code). Your app still issues whatever payload `on_approved` returns — classic OAuth tokens, a one-shot ticket, or both.
 
+## Exact action binding
+
+Step-up approvals can be bound to **one exact immutable action** — not just an intention. An `ActionDescriptor` captures the security-relevant shape of the action; it is canonicalized (RFC 8785 compatible subset) and SHA-256 digested identically in Python and TypeScript, and the human's approval is bound to that digest:
+
+```python
+from tapgrant import ActionDescriptor, consume, payload_sha256, start
+
+action = ActionDescriptor(
+    action_id="app_123_send",
+    action_type="application",
+    operation="send",
+    client_id="cli_1",
+    resource="https://example.com/mcp",
+    target="acme.example",                       # recipient is bound
+    parameters={"document": "cv.pdf", "amount_minor": 0, "currency": "EUR"},
+    payload_digest=payload_sha256(open("cv.pdf", "rb").read()),  # never the raw payload
+    effects=["sent"],
+    created_at=int(time.time()),
+    expires_at=int(time.time()) + 300,
+)
+
+device_code, link, response = start(
+    store, Policy.step_up(),
+    client_id="cli_1", scope="sent", resource="https://example.com/mcp",
+    verification_uri="https://example.com/oauth/connect",
+    effects=[effects[1]], purpose="step_up",
+    summary="Send the application to Acme?",
+    action=action,
+)
+# ... human approves on their phone ...
+
+result = consume(store, device_code, "cli_1", action=action)
+# Approved        -> execute exactly this action, exactly once
+# ActionMismatch  -> the action changed after approval: DO NOT execute; request a fresh approval
+# Expired/Denied/InvalidGrant -> do not execute
+```
+
+Changing the recipient, document, amount, operation or any bound parameter changes the digest, so `consume` fails closed (`ActionMismatch`) and the mutated action can never ride on the old approval. Descriptors reject floats (use integer minor units + ISO 4217 currency strings for money), and sessions started **without** an action behave exactly as before. See [`docs/adr/0001-action-binding.md`](docs/adr/0001-action-binding.md) for the authorization/execution boundary and distributed/idempotency limitations.
+
 ## Endpoints
 
 | Method | Path | Purpose |

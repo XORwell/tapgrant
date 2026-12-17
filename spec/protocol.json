@@ -20,6 +20,12 @@
     "cookie_name": "tapgrant_seat",
     "query_param": "c"
   },
+  "action_descriptor": {
+    "version": 1,
+    "required_fields": ["action_id", "action_type", "operation", "client_id", "resource"],
+    "optional_fields": ["agent_id", "target", "payload_digest", "expires_at"],
+    "canonicalization": "RFC 8785 (JCS) restricted subset: no floats; object keys sorted by Unicode code point; monetary values as integer minor units plus currency string"
+  },
   "enums": {
     "link_modes": ["single_use", "multi_use", "none"],
     "code_modes": ["none", "compare_only", "type_in"],

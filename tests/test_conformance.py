@@ -17,6 +17,8 @@ from typing import Any
 import pytest
 
 from tapgrant import (
+    ActionDescriptor,
+    ActionMismatch,
     Approved,
     Denied,
     Expired,
@@ -83,6 +85,22 @@ def test_conformance_normalization_vectors() -> None:
             assert core.normalize_user_code(raw) == expected
 
 
+def test_conformance_action_vectors() -> None:
+    """Action descriptor canonicalization must be byte-identical across languages."""
+    from tapgrant.action import ActionDescriptor, action_digest
+
+    vectors = CONFORMANCE_DATA["action_vectors"]
+    assert len(vectors) >= 1
+    for vector in vectors:
+        descriptor = ActionDescriptor.from_dict(vector["descriptor"])
+        assert descriptor.canonical() == vector["canonical"]
+        assert action_digest(vector["canonical"]) == vector["digest"]
+        assert descriptor.digest() == vector["digest"]
+        # Round-trip through the canonical form must not change the digest.
+        reparsed = ActionDescriptor.from_dict(json.loads(vector["canonical"]))
+        assert reparsed.digest() == vector["digest"]
+
+
 @pytest.mark.parametrize("store_kind", ["memory", "sqlite"])
 @pytest.mark.parametrize(
     "scenario",
@@ -90,6 +108,20 @@ def test_conformance_normalization_vectors() -> None:
     ids=[s["id"] for s in CONFORMANCE_DATA["scenarios"]],
 )
 def test_conformance_scenario(store_kind: str, scenario: dict[str, Any], tmp_path: Path) -> None:
+    _run_scenario(store_kind, scenario, tmp_path)
+
+
+@pytest.mark.parametrize("store_kind", ["memory", "sqlite"])
+@pytest.mark.parametrize(
+    "scenario",
+    CONFORMANCE_DATA["action_scenarios"],
+    ids=[s["id"] for s in CONFORMANCE_DATA["action_scenarios"]],
+)
+def test_conformance_action_scenario(store_kind: str, scenario: dict[str, Any], tmp_path: Path) -> None:
+    _run_scenario(store_kind, scenario, tmp_path)
+
+
+def _run_scenario(store_kind: str, scenario: dict[str, Any], tmp_path: Path) -> None:
     store, conn = _make_store(store_kind, tmp_path)
     policy = Policy.from_name(scenario["policy"])
     state: dict[str, Any] = {
@@ -108,6 +140,7 @@ def test_conformance_scenario(store_kind: str, scenario: dict[str, Any], tmp_pat
             ctx = f"{scenario['id']}[{store_kind}] step {idx} ({op})"
 
             if op == "start":
+                raw_action = args.get("action")
                 device_code, link_secret, response = core.start(
                     store,
                     policy,
@@ -118,11 +151,15 @@ def test_conformance_scenario(store_kind: str, scenario: dict[str, Any], tmp_pat
                     now=args.get("now"),
                     purpose=args.get("purpose", "connect"),
                     summary=args.get("summary"),
+                    action=ActionDescriptor.from_dict(raw_action) if raw_action else None,
                 )
                 state["device_code"] = device_code
                 state["link_secret"] = link_secret
                 state["user_code"] = response.get("user_code", "")
                 state["session"] = store.get_by_device_hash(core._hash(device_code))
+
+                if "has_action_digest" in expect:
+                    assert ("action_digest" in response) is expect["has_action_digest"], ctx
 
                 if "has_device_code" in expect:
                     assert bool(device_code) is expect["has_device_code"], ctx
@@ -176,6 +213,32 @@ def test_conformance_scenario(store_kind: str, scenario: dict[str, Any], tmp_pat
                 assert session is not None, ctx
                 ok = core.deny(store, session, now=args.get("now"))
                 assert ok is expect["ok"], ctx
+
+            elif op == "consume":
+                dc = args.get("device_code", state["device_code"])
+                raw_action = args.get("action")
+                res = core.consume(
+                    store,
+                    dc,
+                    args["client_id"],
+                    action=raw_action,
+                    now=args.get("now"),
+                )
+                expected_kind = expect["result"]
+                if expected_kind == "approved":
+                    assert isinstance(res, Approved), f"{ctx}: got {res!r}"
+                    if "payload" in expect:
+                        assert res.payload == expect["payload"], ctx
+                elif expected_kind == "action_mismatch":
+                    assert isinstance(res, ActionMismatch), f"{ctx}: got {res!r}"
+                elif expected_kind == "invalid_grant":
+                    assert isinstance(res, InvalidGrant), f"{ctx}: got {res!r}"
+                elif expected_kind == "expired":
+                    assert isinstance(res, Expired), f"{ctx}: got {res!r}"
+                elif expected_kind == "denied":
+                    assert isinstance(res, Denied), f"{ctx}: got {res!r}"
+                else:
+                    raise AssertionError(f"unknown expected consume result: {expected_kind!r}")
 
             elif op == "poll":
                 dc = args.get("device_code", state["device_code"])
