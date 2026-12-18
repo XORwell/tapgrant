@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "correlation_id": "b1c2a3d4-e5f6-4789-8abc-0123456789ab",
+  "vectors": [
+    { "event_type": "session_created", "category": "authentication", "attributes": { "purpose": "connect" } },
+    { "event_type": "approval_requested", "category": "authentication", "attributes": { "purpose": "step_up" } },
+    { "event_type": "approval_viewed", "category": "authentication", "attributes": {} },
+    { "event_type": "approval_granted", "category": "authentication", "attributes": { "action_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } },
+    { "event_type": "approval_denied", "category": "authentication", "attributes": {} },
+    { "event_type": "approval_expired", "category": "authentication", "attributes": {} },
+    { "event_type": "approval_cancelled", "category": "authentication", "attributes": {} },
+    { "event_type": "authorization_consumed", "category": "authentication", "attributes": { "result": "consumed", "action_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } },
+    { "event_type": "policy_evaluated", "category": "authentication", "attributes": { "decision": "ALLOW", "policy_id": "policy-main", "rule_id": "allow-mail" } },
+    { "event_type": "execution_reported", "category": "application", "attributes": { "outcome": "succeeded", "action_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "duration_ms": 42 } }
+  ]
+}

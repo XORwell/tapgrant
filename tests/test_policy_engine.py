@@ -2,6 +2,8 @@
 
 from tapgrant.policy_engine import Decision, evaluate_policy
 
+CORRELATION_ID = "b1c2a3d4-e5f6-4789-8abc-0123456789ab"
+
 ACTION = {
     "action_id": "act_1",
     "action_type": "payment",
@@ -62,6 +64,34 @@ def test_all_decisions_supported():
     for decision in ("ALLOW", "REQUIRE_APPROVAL", "REQUIRE_STEP_UP", "DENY"):
         result = evaluate_policy(ACTION, {"rules": [{"id": "r", "when": {}, "decision": decision}]})
         assert result.decision.value == decision
+
+
+def test_policy_evaluations_emit_correlated_events_without_affecting_decisions():
+    events = []
+    result = evaluate_policy(
+        ACTION,
+        {"rules": [{"id": "allow", "when": {}, "decision": "ALLOW"}]},
+        event_sink=events.append,
+        correlation_id=CORRELATION_ID,
+        policy_id="production",
+    )
+    assert result.decision is Decision.ALLOW
+    assert events[0].event_type == "policy_evaluated"
+    assert events[0].correlation_id == CORRELATION_ID
+    assert events[0].attributes == {
+        "decision": "ALLOW",
+        "rule_id": "allow",
+        "policy_id": "production",
+    }
+
+    def failed_sink(_event):
+        raise OSError("sink unavailable")
+
+    assert evaluate_policy(
+        ACTION,
+        {"rules": [{"id": "deny", "when": {}, "decision": "DENY"}]},
+        event_sink=failed_sink,
+    ).decision is Decision.DENY
 
 
 def test_missing_or_unknown_classification_falls_back_to_approval():

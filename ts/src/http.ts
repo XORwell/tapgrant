@@ -107,7 +107,7 @@ export interface TapGrantOptions {
   maxCodeAttempts?: number;
   loginUrl?: string;
   now?: () => number;
-  /** Sink errors propagate; already-persisted authorization state is not rolled back. */
+  /** Sink errors are isolated; event delivery never changes authorization outcomes. */
   eventSink?: EventSink;
 }
 

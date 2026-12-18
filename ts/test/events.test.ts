@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
   EventValidationError,
   createAuditEvent,
   createCallbackSink,
+  createConfiguredSink,
   createJsonlSink,
   emitAuditEvent,
+  type AuditEvent,
 } from "../src/events.ts";
 
 const correlationId = "b1c2a3d4-e5f6-4789-8abc-0123456789ab";
@@ -69,7 +72,19 @@ describe("structured audit events", () => {
     );
   });
 
-  it("writes JSONL and propagates callback sink failures", async () => {
+  it("rejects policy identifiers with trailing line separators", () => {
+    for (const identifier of ["rule\n", "policy\u2028", "a".repeat(129)]) {
+      assert.throws(
+        () =>
+          createAuditEvent("policy_evaluated", {
+            attributes: { decision: "ALLOW", rule_id: identifier },
+          }),
+        EventValidationError,
+      );
+    }
+  });
+
+  it("writes JSONL and isolates callback sink failures", async () => {
     const event = createAuditEvent("session_created", {
       correlationId,
       attributes: { purpose: "connect" },
@@ -89,9 +104,64 @@ describe("structured audit events", () => {
       }),
     );
     assert.equal(received, true);
-    await assert.rejects(
-      emitAuditEvent(event, createCallbackSink(() => Promise.reject(new Error("sink unavailable")))),
-      /sink unavailable/,
+    await emitAuditEvent(event, createCallbackSink(() => Promise.reject(new Error("sink unavailable"))));
+  });
+
+  it("applies redaction and retention hooks", async () => {
+    const event = createAuditEvent("execution_reported", {
+      correlationId,
+      attributes: { outcome: "succeeded", duration_ms: 42 },
+    });
+    const received: AuditEvent[] = [];
+    const sink = createConfiguredSink((value) => {
+      received.push(value);
+    }, {
+      redact: (original) => ({ outcome: original.attributes["outcome"] }),
+      retain: (original) => original.category === "application",
+    });
+    await emitAuditEvent(event, sink);
+    assert.equal(received.length, 1);
+    assert.deepEqual(received[0]!.attributes, { outcome: "succeeded" });
+    assert.equal(received[0]!.event_id, event.event_id);
+
+    await emitAuditEvent(event, createConfiguredSink(
+      (value) => {
+        received.push(value);
+      },
+      { retain: () => false },
+    ));
+    assert.equal(received.length, 1);
+  });
+
+  it("matches and emits the shared Python/TypeScript event conformance vectors", async () => {
+    const vectors = JSON.parse(readFileSync(
+      new URL("../../spec/events-conformance.json", import.meta.url),
+      "utf8",
+    )) as {
+      schema_version: number;
+      correlation_id: string;
+      vectors: Array<{
+        event_type: Parameters<typeof createAuditEvent>[0];
+        category: string;
+        attributes: Record<string, string | number>;
+      }>;
+    };
+    assert.equal(vectors.schema_version, 1);
+    const emitted: AuditEvent[] = [];
+    for (const vector of vectors.vectors) {
+      const event = createAuditEvent(vector.event_type, {
+        correlationId: vectors.correlation_id,
+        attributes: vector.attributes,
+      });
+      assert.equal(event.category, vector.category);
+      assert.deepEqual(event.attributes, vector.attributes);
+      await emitAuditEvent(event, (value) => {
+        emitted.push(value);
+      });
+    }
+    assert.deepEqual(
+      emitted.map((event) => event.event_type),
+      vectors.vectors.map((vector) => vector.event_type),
     );
   });
 

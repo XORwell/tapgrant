@@ -2,6 +2,7 @@
 
 import json
 from io import StringIO
+from pathlib import Path
 
 import pytest
 
@@ -9,6 +10,7 @@ from tapgrant.events import (
     CallbackSink,
     EventValidationError,
     JsonlSink,
+    configured_sink,
     create_event,
     emit_event,
 )
@@ -71,7 +73,16 @@ def test_invalid_schema_values_and_correlation_ids_are_rejected():
         )
 
 
-def test_jsonl_sink_writes_one_secret_free_line_and_sink_errors_propagate():
+@pytest.mark.parametrize("identifier", ["rule\n", "policy\u2028", "a" * 129])
+def test_policy_identifiers_reject_line_separators_and_oversized_values(identifier):
+    with pytest.raises(EventValidationError):
+        create_event(
+            "policy_evaluated",
+            attributes={"decision": "ALLOW", "rule_id": identifier},
+        )
+
+
+def test_jsonl_sink_writes_one_secret_free_line_and_isolates_sink_errors():
     event = create_event(
         "session_created",
         correlation_id=CORRELATION_ID,
@@ -91,8 +102,49 @@ def test_jsonl_sink_writes_one_secret_free_line_and_sink_errors_propagate():
     def failing_sink(_event):
         raise OSError("sink unavailable")
 
-    with pytest.raises(OSError, match="sink unavailable"):
-        emit_event(event, failing_sink)
+    emit_event(event, failing_sink)
+
+
+def test_configured_sink_applies_redaction_and_retention_hooks():
+    event = create_event(
+        "execution_reported",
+        correlation_id=CORRELATION_ID,
+        attributes={"outcome": "succeeded", "duration_ms": 42},
+    )
+    received = []
+    sink = configured_sink(
+        received.append,
+        redact=lambda original: {"outcome": original.attributes["outcome"]},
+        retain=lambda original: original.category == "application",
+    )
+    emit_event(event, sink)
+    assert len(received) == 1
+    assert received[0].attributes == {"outcome": "succeeded"}
+    assert received[0].event_id == event.event_id
+
+    filtered = configured_sink(received.append, retain=lambda _event: False)
+    emit_event(event, filtered)
+    assert len(received) == 1
+
+
+def test_shared_event_conformance_vectors():
+    vectors = json.loads(
+        (Path(__file__).parents[1] / "spec" / "events-conformance.json").read_text()
+    )
+    assert vectors["schema_version"] == 1
+    emitted = []
+    for vector in vectors["vectors"]:
+        event = create_event(
+            vector["event_type"],
+            correlation_id=vectors["correlation_id"],
+            attributes=vector["attributes"],
+        )
+        assert event.category == vector["category"]
+        assert event.to_dict()["attributes"] == vector["attributes"]
+        emit_event(event, emitted.append)
+    assert [event.event_type for event in emitted] == [
+        vector["event_type"] for vector in vectors["vectors"]
+    ]
 
 
 def test_event_taxonomy_covers_authorization_lifecycle_and_policy():

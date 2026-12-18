@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { evaluatePolicy, type Policy } from "../src/policyEngine.ts";
+import type { AuditEvent } from "../src/events.ts";
 
 const action = {
   action_id: "act_1",
@@ -56,6 +57,40 @@ describe("policy engine", () => {
     for (const decision of ["ALLOW", "REQUIRE_APPROVAL", "REQUIRE_STEP_UP", "DENY"] as const) {
       assert.equal(evaluatePolicy(action, { rules: [{ id: "r", when: {}, decision }] }).decision, decision);
     }
+  });
+
+  it("emits correlated policy events without affecting decisions", () => {
+    const events: AuditEvent[] = [];
+    const result = evaluatePolicy(
+      action,
+      { rules: [{ id: "allow", when: {}, decision: "ALLOW" }] },
+      {},
+      {
+        eventSink: (event) => {
+          events.push(event);
+        },
+        correlationId: "b1c2a3d4-e5f6-4789-8abc-0123456789ab",
+        policyId: "production",
+      },
+    );
+    assert.equal(result.decision, "ALLOW");
+    assert.equal(events[0]!.event_type, "policy_evaluated");
+    assert.equal(events[0]!.correlation_id, "b1c2a3d4-e5f6-4789-8abc-0123456789ab");
+    assert.deepEqual(events[0]!.attributes, {
+      decision: "ALLOW",
+      rule_id: "allow",
+      policy_id: "production",
+    });
+
+    assert.equal(
+      evaluatePolicy(
+        action,
+        { rules: [{ id: "deny", when: {}, decision: "DENY" }] },
+        {},
+        { eventSink: () => { throw new Error("sink unavailable"); } },
+      ).decision,
+      "DENY",
+    );
   });
 
   it("defaults missing/unknown classifications to approval and rejects unknown policy attrs", () => {
