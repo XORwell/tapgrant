@@ -1,0 +1,53 @@
+# Merges a pull request into main once CI is green on its latest commit.
+# GitHub's own auto-merge needs branch protection, which private repos without Pro do not get.
+# Hold a PR back with the label `no-automerge`. Drafts, forks and PRs whose base is not main are skipped.
+# A merge commit, never a squash: stacked PRs build on the commits of the PR below them.
+# A merge made with GITHUB_TOKEN does not start another workflow, so CI does not run again on main after it.
+# workflow_run only fires for the copy of this file on main.
+name: Automerge
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+concurrency:
+  group: automerge-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # No checkout: nothing from the PR runs here. Values arrive through env, never pasted into the script.
+      - name: Merge the green PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          # Open PRs into main whose head is still the commit CI just passed.
+          prs=$(gh api --paginate "repos/$REPO/pulls?state=open&base=main&per_page=100" \
+            --jq ".[] | select(.head.sha == \"$SHA\")
+                       | select(.head.repo.full_name == \"$REPO\")
+                       | select(.draft | not)
+                       | select([.labels[].name] | index(\"no-automerge\") | not)
+                       | .number")
+          if [ -z "$prs" ]; then
+            echo "No open, ready PR into main from this repo has head $SHA without no-automerge."
+            exit 0
+          fi
+          for n in $prs; do
+            echo "Merging #$n at $SHA"
+            gh pr merge "$n" --repo "$REPO" --merge --match-head-commit "$SHA"
+          done
