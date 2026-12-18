@@ -132,12 +132,14 @@ export {
   EventValidationError,
   createAuditEvent,
   createCallbackSink,
+  createConfiguredSink,
   createJsonlSink,
   emitAuditEvent,
   type ApplicationEventType,
   type AuditEvent,
   type AuditEventCategory,
   type AuditEventType,
+  type EventSinkHooks,
   type EventSink,
 } from "./events.ts";
 export {

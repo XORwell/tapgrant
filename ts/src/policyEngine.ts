@@ -6,6 +6,11 @@
  */
 
 import type { ActionDescriptor } from "./action.ts";
+import {
+  createAuditEvent,
+  emitAuditEvent,
+  type EventSink,
+} from "./events.ts";
 
 export const POLICY_DECISIONS = [
   "ALLOW",
@@ -183,32 +188,49 @@ export function evaluatePolicy(
   action: ActionDescriptor | Record<string, unknown>,
   policy: unknown,
   context: PolicyContext = {},
+  audit: { eventSink?: EventSink; correlationId?: string; policyId?: string } = {},
 ): PolicyResult {
+  const audited = (result: PolicyResult): PolicyResult => {
+    if (audit.eventSink) {
+      try {
+        const attributes: Record<string, string> = { decision: result.decision };
+        if (result.rule_id !== null) attributes["rule_id"] = result.rule_id;
+        if (audit.policyId !== undefined) attributes["policy_id"] = audit.policyId;
+        void emitAuditEvent(createAuditEvent("policy_evaluated", {
+          correlationId: audit.correlationId,
+          attributes,
+        }), audit.eventSink);
+      } catch {
+        // Audit event creation must not change policy outcomes.
+      }
+    }
+    return result;
+  };
   if (!validPolicy(policy)) {
-    return { decision: "DENY", rule_id: null, reason: "invalid policy", trace: ["invalid_policy"] };
+    return audited({ decision: "DENY", rule_id: null, reason: "invalid policy", trace: ["invalid_policy"] });
   }
   const attributes = getAttributes(action, context);
   if (attributes === null) {
-    return { decision: "DENY", rule_id: null, reason: "invalid context", trace: ["invalid_context"] };
+    return audited({ decision: "DENY", rule_id: null, reason: "invalid context", trace: ["invalid_context"] });
   }
   const trace: string[] = [];
   for (const rule of policy.rules) {
     if (matches(attributes, rule.when)) {
       trace.push(`${rule.id}:matched`);
-      return {
+      return audited({
         decision: rule.decision,
         rule_id: rule.id,
         reason: rule.reason || `matched rule ${rule.id}`,
         trace,
-      };
+      });
     }
     trace.push(`${rule.id}:not_matched`);
   }
   trace.push("default:require_approval");
-  return {
+  return audited({
     decision: "REQUIRE_APPROVAL",
     rule_id: null,
     reason: "no policy rule matched; approval required",
     trace,
-  };
+  });
 }

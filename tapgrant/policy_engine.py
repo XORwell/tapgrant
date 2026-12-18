@@ -12,9 +12,12 @@ strings (128-character app classifications).
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
+
+from .events import EventSink, create_event, emit_event
 
 
 class Decision(StrEnum):
@@ -227,31 +230,56 @@ def evaluate_policy(
     policy: Any,
     *,
     context: Mapping[str, Any] | None = None,
+    event_sink: EventSink | None = None,
+    correlation_id: str | None = None,
+    policy_id: str | None = None,
 ) -> PolicyDecision:
     """Evaluate a policy; malformed policy/context fails closed to ``DENY``."""
+    def audited(decision: PolicyDecision) -> PolicyDecision:
+        if event_sink is not None:
+            with suppress(Exception):
+                attributes: dict[str, str] = {"decision": decision.decision.value}
+                if decision.rule_id is not None:
+                    attributes["rule_id"] = decision.rule_id
+                if policy_id is not None:
+                    attributes["policy_id"] = policy_id
+                emit_event(
+                    create_event(
+                        "policy_evaluated",
+                        correlation_id=correlation_id,
+                        attributes=attributes,
+                    ),
+                    event_sink,
+                )
+        return decision
+
     if not _valid_policy(policy):
-        return PolicyDecision(Decision.DENY, None, "invalid policy", ("invalid_policy",))
+        return audited(PolicyDecision(Decision.DENY, None, "invalid policy", ("invalid_policy",)))
     attributes = _attributes(action, {} if context is None else context)
     if attributes is None:
-        return PolicyDecision(Decision.DENY, None, "invalid context", ("invalid_context",))
+        return audited(PolicyDecision(Decision.DENY, None, "invalid context", ("invalid_context",)))
     trace: list[str] = []
     for rule in policy["rules"]:
         rule_id = rule["id"]
         if _matches(attributes, rule["when"]):
             trace.append(f"{rule_id}:matched")
-            return PolicyDecision(
-                Decision(rule["decision"]),
-                rule_id,
-                rule.get("reason") or f"matched rule {rule_id}",
-                tuple(trace),
+            return audited(
+                PolicyDecision(
+                    Decision(rule["decision"]),
+                    rule_id,
+                    rule.get("reason") or f"matched rule {rule_id}",
+                    tuple(trace),
+                )
             )
         trace.append(f"{rule_id}:not_matched")
     trace.append("default:require_approval")
-    return PolicyDecision(
-        Decision.REQUIRE_APPROVAL,
-        None,
-        "no policy rule matched; approval required",
-        tuple(trace),
+    return audited(
+        PolicyDecision(
+            Decision.REQUIRE_APPROVAL,
+            None,
+            "no policy rule matched; approval required",
+            tuple(trace),
+        )
     )
 
 

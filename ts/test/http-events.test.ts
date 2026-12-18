@@ -94,7 +94,7 @@ describe("HTTP TapGrant audit events", () => {
     ));
   });
 
-  it("reports denial as rejected, remains opt-in, and propagates sink failures", async () => {
+  it("reports denial as rejected, remains opt-in, and isolates sink failures", async () => {
     const store = new MemoryStore();
     const tapgrant = createTapGrant(store);
     const started = await start(tapgrant);
@@ -126,10 +126,8 @@ describe("HTTP TapGrant audit events", () => {
     });
     const failureStarted = await start(failing);
     const { cookie: failureCookie } = await showPage(failing, failureStarted);
-    await assert.rejects(
-      postWithCookie(failing, "/connect", { choice: "yes" }, failureCookie),
-      /audit sink unavailable/,
-    );
+    const approved = await postWithCookie(failing, "/connect", { choice: "yes" }, failureCookie);
+    assert.equal(approved.status, 200);
     const persisted = await failureStore.getByDeviceHash(
       await sha256Hex(failureStarted["device_code"]!),
     );

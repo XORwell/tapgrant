@@ -132,7 +132,7 @@ def test_denial_and_expiry_report_rejected_consumption():
     assert expired_events[-1].attributes == {"result": "rejected"}
 
 
-def test_events_are_opt_in_and_sink_failure_propagates_after_state_change():
+def test_events_are_opt_in_and_sink_failure_does_not_break_state_change():
     store = MemoryStore()
     tapgrant = _client(store)
     started = _start(tapgrant)
@@ -152,14 +152,14 @@ def test_events_are_opt_in_and_sink_failure_propagates_after_state_change():
     failing.serve(
         "GET", "/oauth/connect", {}, {"Cookie": seat_cookie, "X-Person": "person-1"}
     )
-    with pytest.raises(OSError, match="audit sink unavailable"):
-        failing.serve(
-            "POST",
-            "/oauth/connect",
-            {},
-            {"Cookie": seat_cookie, "X-Person": "person-1"},
-            {"choice": ["yes"]},
-        )
+    response = failing.serve(
+        "POST",
+        "/oauth/connect",
+        {},
+        {"Cookie": seat_cookie, "X-Person": "person-1"},
+        {"choice": ["yes"]},
+    )
+    assert response.status == 200
     persisted = failure_store.get_by_device_hash(core._hash(failure_started["device_code"]))
     assert persisted is not None
     assert persisted.state == DeviceState.APPROVED

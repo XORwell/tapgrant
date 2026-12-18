@@ -38,6 +38,7 @@ from .events import (
     CallbackSink,
     EventValidationError,
     JsonlSink,
+    configured_sink,
     create_event,
     emit_event,
 )
@@ -142,6 +143,7 @@ __all__ = [
     "cancel_quorum",
     "canonicalize",
     "cast_vote",
+    "configured_sink",
     "consume",
     "create_delegation",
     "create_event",

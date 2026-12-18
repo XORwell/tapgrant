@@ -59,12 +59,13 @@ const attributesByType: Record<string, readonly string[]> = {
   approval_expired: ["action_digest"],
   approval_cancelled: ["action_digest"],
   authorization_consumed: ["result", "action_digest"],
-  policy_evaluated: ["decision"],
+  policy_evaluated: ["decision", "rule_id", "policy_id"],
   execution_reported: ["outcome", "action_digest", "duration_ms"],
 };
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const digestPattern = /^[0-9a-f]{64}$/;
+const identifierPattern = /^[^\x00-\x1f\x7f]{1,128}$/;
 
 export interface CreateAuditEventOptions {
   correlationId?: string;
@@ -115,6 +116,13 @@ export function createAuditEvent(
       safe[key] = value;
       continue;
     }
+    if (key === "rule_id" || key === "policy_id") {
+      if (typeof value !== "string" || !identifierPattern.test(value)) {
+        throw new EventValidationError(`${key} must be a non-empty identifier of at most 128 characters`);
+      }
+      safe[key] = value;
+      continue;
+    }
     const values = enumValues[eventType]?.[key];
     if (typeof value !== "string" || !values?.includes(value)) {
       throw new EventValidationError(`invalid value for attribute: ${key}`);
@@ -141,10 +149,18 @@ export function createAuditEvent(
 
 export type EventSink = (event: AuditEvent) => void | Promise<void>;
 export type JsonlWriter = (line: string) => void | Promise<void>;
+export interface EventSinkHooks {
+  redact?: (event: AuditEvent) => Readonly<Record<string, unknown>>;
+  retain?: (event: AuditEvent) => boolean;
+}
 
-/** Call a sink without swallowing exceptions or rejected promises. */
+/** Call a sink without letting its failure affect the authorization flow. */
 export async function emitAuditEvent(event: AuditEvent, sink: EventSink): Promise<void> {
-  await sink(event);
+  try {
+    await sink(event);
+  } catch {
+    // Audit delivery must not change authorization outcomes.
+  }
 }
 
 /** Create a JSONL sink over any writer (for example, a file or stdout adapter). */
@@ -155,4 +171,17 @@ export function createJsonlSink(writeLine: JsonlWriter): EventSink {
 /** Explicit callback-sink adapter for callback-oriented integrations. */
 export function createCallbackSink(callback: EventSink): EventSink {
   return (event) => callback(event);
+}
+
+/** Apply optional attribute-redaction and retention hooks before a sink. */
+export function createConfiguredSink(sink: EventSink, hooks: EventSinkHooks = {}): EventSink {
+  return async (event) => {
+    if (hooks.retain && !hooks.retain(event)) return;
+    const checked = createAuditEvent(event.event_type, {
+      correlationId: event.correlation_id,
+      timestamp: event.timestamp,
+      attributes: hooks.redact?.(event) ?? event.attributes,
+    });
+    await sink(Object.freeze({ ...checked, event_id: event.event_id }));
+  };
 }

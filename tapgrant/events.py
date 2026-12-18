@@ -1,8 +1,8 @@
 """Versioned, secret-safe structured audit events and sinks.
 
 Events deliberately use a small allowlist of attributes. Raw credentials and
-application payloads are never accepted as event attributes. Sink exceptions
-are allowed to propagate to the caller.
+application payloads are never accepted as event attributes. Sink failures are
+isolated from authorization flows.
 """
 
 from __future__ import annotations
@@ -11,7 +11,8 @@ import json
 import re
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from contextlib import suppress
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Protocol, TextIO
 
@@ -31,6 +32,8 @@ _EVENT_ATTRIBUTES: dict[str, dict[str, frozenset[str]]] = {
     },
     "policy_evaluated": {
         "decision": frozenset({"ALLOW", "REQUIRE_APPROVAL", "REQUIRE_STEP_UP", "DENY"}),
+        "rule_id": frozenset(),
+        "policy_id": frozenset(),
     },
     "execution_reported": {
         "outcome": frozenset({"succeeded", "failed", "cancelled"}),
@@ -39,6 +42,7 @@ _EVENT_ATTRIBUTES: dict[str, dict[str, frozenset[str]]] = {
     },
 }
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
+_IDENTIFIER = re.compile(r"^[^\x00-\x1f\x7f]{1,128}$")
 _UUID = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
     re.IGNORECASE,
@@ -120,6 +124,10 @@ def create_event(
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise EventValidationError("duration_ms must be a non-negative integer")
             safe_attributes[key] = value
+        elif key in {"rule_id", "policy_id"}:
+            if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
+                raise EventValidationError(f"{key} must be a non-empty identifier of at most 128 characters")
+            safe_attributes[key] = value
         elif not isinstance(value, str) or value not in allowed[key]:
             raise EventValidationError(f"invalid value for attribute: {key}")
         else:
@@ -151,9 +159,36 @@ class EventSink(Protocol):
     def __call__(self, event: AuditEvent) -> None: ...
 
 
+EventRedactor = Callable[[AuditEvent], Mapping[str, Any]]
+EventRetentionHook = Callable[[AuditEvent], bool]
+
+
 def emit_event(event: AuditEvent, sink: EventSink) -> None:
-    """Pass an event to a sink; sink exceptions are intentionally propagated."""
-    sink(event)
+    """Pass an event to a sink without letting sink failures affect the caller."""
+    with suppress(Exception):
+        sink(event)
+
+
+def configured_sink(
+    sink: EventSink,
+    *,
+    redact: EventRedactor | None = None,
+    retain: EventRetentionHook | None = None,
+) -> EventSink:
+    """Apply optional attribute-redaction and retention hooks before a sink."""
+    def configured(event: AuditEvent) -> None:
+        if retain is not None and not retain(event):
+            return
+        attributes = redact(event) if redact is not None else event.attributes
+        checked = create_event(
+            event.event_type,
+            correlation_id=event.correlation_id,
+            timestamp=event.timestamp,
+            attributes=attributes,
+        )
+        sink(replace(checked, event_id=event.event_id))
+
+    return configured
 
 
 class CallbackSink:
