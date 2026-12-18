@@ -72,6 +72,18 @@ describe("structured audit events", () => {
     );
   });
 
+  it("rejects policy identifiers with trailing line separators", () => {
+    for (const identifier of ["rule\n", "policy\u2028", "a".repeat(129)]) {
+      assert.throws(
+        () =>
+          createAuditEvent("policy_evaluated", {
+            attributes: { decision: "ALLOW", rule_id: identifier },
+          }),
+        EventValidationError,
+      );
+    }
+  });
+
   it("writes JSONL and isolates callback sink failures", async () => {
     const event = createAuditEvent("session_created", {
       correlationId,

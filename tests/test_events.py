@@ -73,6 +73,15 @@ def test_invalid_schema_values_and_correlation_ids_are_rejected():
         )
 
 
+@pytest.mark.parametrize("identifier", ["rule\n", "policy\u2028", "a" * 129])
+def test_policy_identifiers_reject_line_separators_and_oversized_values(identifier):
+    with pytest.raises(EventValidationError):
+        create_event(
+            "policy_evaluated",
+            attributes={"decision": "ALLOW", "rule_id": identifier},
+        )
+
+
 def test_jsonl_sink_writes_one_secret_free_line_and_isolates_sink_errors():
     event = create_event(
         "session_created",
