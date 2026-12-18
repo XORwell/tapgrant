@@ -42,6 +42,15 @@
     "default_identity_assurance": "self_declared",
     "trust_note": "authenticated is an application assertion; TapGrant does not independently verify identity"
   },
+  "ask": {
+    "question_max": 280,
+    "context_max": 500,
+    "option_id_max": 64,
+    "option_label_max": 100,
+    "options_min": 2,
+    "options_max": 10,
+    "free_text_max": 2000
+  },
   "enums": {
     "link_modes": ["single_use", "multi_use", "none"],
     "code_modes": ["none", "compare_only", "type_in"],

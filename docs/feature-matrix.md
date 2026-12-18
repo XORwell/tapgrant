@@ -13,6 +13,7 @@ certification. See [roadmap status](roadmap/STATUS.md) for issue and PR state.
 | Agent attribution | Implemented | Implemented | Optional digest-bound identity metadata | Application asserts identity; TapGrant does not verify it |
 | MCP authorization gate | Implemented | Implemented | No mandatory MCP SDK | Application wraps tool handlers; enforcement remains server-side |
 | Structured audit events | Implemented | Implemented | Optional sinks; correlation ID in session metadata | HTTP lifecycle subset is automatic; retention and execution reporting are application-owned |
+| Request kind `ask` (structured question) | Implemented | Implemented | Answer travels as approval payload; shared conformance scenarios | Application interprets the answer; free text is untrusted input |
 | Delegated approval | Planned | Planned | No protocol/storage support yet | Not implemented |
 | Multi-party approval | Planned | Planned | No quorum storage semantics yet | Not implemented |
 | Authorization budgets | Planned | Planned | No budget accounting store yet | Not implemented |

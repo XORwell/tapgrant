@@ -123,6 +123,31 @@ def default_page(
     preview_block = _preview_block(session)
     identity_block = _identity_block(session)
 
+    ask = session.ask
+    ask_form = ""
+    if ask is not None:
+        title = "Eine Frage an dich"
+        lead = ""
+        body_effects = ""
+        preview_block = ""
+        identity_block = ""
+        ask_context = f'<p class="soft">{_escape(ask.context)}</p>' if ask.context else ""
+        if ask.free_text:
+            field_html = '<p><textarea name="text" rows="5" maxlength="2000" required style="font: inherit; width: 100%;"></textarea></p>'
+        else:
+            kind = "checkbox" if ask.multi_select else "radio"
+            required = "" if ask.multi_select else " required"
+            field_html = "<p>" + "<br>".join(
+                f'<label><input type="{kind}" name="selected" value="{_escape(o.id)}"{required}> {_escape(o.label)}</label>'
+                for o in ask.options
+            ) + "</p>"
+        ask_form = f"<h2>{_escape(ask.question)}</h2>{ask_context}{field_html}"
+        yes_button = '<button class="yes" name="choice" value="answer">Antworten</button>'
+        no_button = '<button name="choice" value="no" formnovalidate>Nicht beantworten</button>'
+    else:
+        yes_button = f'<button class="yes" name="choice" value="yes">{_escape(yes_label)}</button>'
+        no_button = '<button name="choice" value="no">Nein</button>'
+
     return f"""<!doctype html>
 <html lang="de">
 <head>
@@ -130,7 +155,7 @@ def default_page(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
-<title>{title if purpose == "step_up" else "Zugriff erlauben"}</title>
+<title>{title if purpose == "step_up" or ask is not None else "Zugriff erlauben"}</title>
 <style>
 body {{ font: 1.1rem/1.4 system-ui, sans-serif; max-width: 34rem; margin: 1rem auto; padding: 0 1rem; }}
 button {{ font: inherit; padding: .7rem 1.5rem; margin-right: .5rem; border-radius: .4rem; border: 2px solid #333; background: #fff; cursor: pointer; }}
@@ -172,9 +197,10 @@ input {{ font: inherit; }}
 {body_effects}
 <p>Nur bestätigen, wenn du das gerade selbst gestartet hast.</p>
 <form method="post" action="/oauth/connect">
+{ask_form}
 {form_code_block}
-<button class="yes" name="choice" value="yes">{_escape(yes_label)}</button>
-<button name="choice" value="no">Nein</button>
+{yes_button}
+{no_button}
 </form>
 </body>
 </html>"""
@@ -199,6 +225,13 @@ def needs_login_page(verification_uri: str) -> str:
 
 
 def approved_page(session: DeviceSession) -> str:
+    if session.ask is not None:
+        return """<!doctype html>
+<html lang="de">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<title>Beantwortet</title></head>
+<body><h1>Beantwortet</h1><p>Deine Antwort wurde übermittelt.</p></body>
+</html>"""
     if session.purpose == "step_up":
         body = "<p>Die Aktion ist freigegeben. Dein Assistent merkt es von selbst.</p>"
     else:

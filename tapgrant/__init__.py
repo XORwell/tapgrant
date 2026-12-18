@@ -8,6 +8,7 @@ from .action import (
     canonicalize,
     payload_sha256,
 )
+from .ask import AskError, AskOption, AskSpec
 from .budget import (
     AuthorizationBudget,
     BudgetDecision,
@@ -17,6 +18,7 @@ from .budget import (
     Reservation,
 )
 from .core import (
+    answer,
     approve,
     consume,
     deny,
@@ -94,6 +96,9 @@ __all__ = [
     "ActionMismatch",
     "ApprovalPreview",
     "Approved",
+    "AskError",
+    "AskOption",
+    "AskSpec",
     "AtomicDeviceStore",
     "Attachment",
     "AuditEvent",
@@ -137,6 +142,7 @@ __all__ = [
     "StoreFullError",
     "TapGrant",
     "action_digest",
+    "answer",
     "approve",
     "approver_reference_for",
     "cancel_quorum",

@@ -5,6 +5,7 @@
 
 import { REV_LABELS, type RevRank } from "./spec.ts";
 import {
+  getSessionAsk,
   getSessionEffects,
   getSessionPurpose,
   getSessionSummary,
@@ -160,9 +161,41 @@ export function renderApprovalPage(details: PageDetails): string {
         : `<p>Scope: <code>${escapeHtml(session.scope)}</code></p>`;
   }
 
-  const pageTitle = purpose === "step_up" ? title : "Zugriff erlauben";
-  const previewBlock = renderPreviewBlock(session);
-  const identityBlock = renderIdentityBlock(session);
+  const ask = getSessionAsk(session);
+  let askForm = "";
+  let previewBlock = renderPreviewBlock(session);
+  let identityBlock = renderIdentityBlock(session);
+  let yesButton = `<button class="yes" name="choice" value="yes">${escapeHtml(yesLabel)}</button>`;
+  let noButton = '<button name="choice" value="no">Nein</button>';
+  if (ask) {
+    title = "Eine Frage an dich";
+    lead = "";
+    bodyEffects = "";
+    previewBlock = "";
+    identityBlock = "";
+    const askContext = ask.context ? `<p class="soft">${escapeHtml(ask.context)}</p>` : "";
+    let field: string;
+    if (ask.free_text) {
+      field =
+        '<p><textarea name="text" rows="5" maxlength="2000" required style="font: inherit; width: 100%;"></textarea></p>';
+    } else {
+      const kind = ask.multi_select ? "checkbox" : "radio";
+      const required = ask.multi_select ? "" : " required";
+      field =
+        "<p>" +
+        ask.options
+          .map(
+            (o) =>
+              `<label><input type="${kind}" name="selected" value="${escapeHtml(o.id)}"${required}> ${escapeHtml(o.label)}</label>`,
+          )
+          .join("<br>") +
+        "</p>";
+    }
+    askForm = `<h2>${escapeHtml(ask.question)}</h2>${askContext}${field}`;
+    yesButton = '<button class="yes" name="choice" value="answer">Antworten</button>';
+    noButton = '<button name="choice" value="no" formnovalidate>Nicht beantworten</button>';
+  }
+  const pageTitle = purpose === "step_up" || ask ? title : "Zugriff erlauben";
 
   return `<!doctype html>
 <html lang="de">
@@ -213,9 +246,10 @@ ${codeBlock}
 ${bodyEffects}
 <p>Nur bestätigen, wenn du das gerade selbst gestartet hast.</p>
 <form method="post" action="${escapeHtml(formAction)}">
+${askForm}
 ${formCodeBlock}
-<button class="yes" name="choice" value="yes">${escapeHtml(yesLabel)}</button>
-<button name="choice" value="no">Nein</button>
+${yesButton}
+${noButton}
 </form>
 </body>
 </html>`;
@@ -240,6 +274,14 @@ export function renderNeedsLoginPage(_verificationUri: string): string {
 }
 
 export function renderApprovedPage(session: DeviceSession): string {
+  if (getSessionAsk(session) !== null) {
+    return `<!doctype html>
+<html lang="de">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<title>Beantwortet</title></head>
+<body><h1>Beantwortet</h1><p>Deine Antwort wurde übermittelt.</p></body>
+</html>`;
+  }
   const purpose = getSessionPurpose(session);
   const heading = purpose === "step_up" ? "Erlaubt" : "Verbunden";
   const body =

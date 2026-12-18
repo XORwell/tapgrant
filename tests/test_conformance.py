@@ -20,6 +20,8 @@ from tapgrant import (
     ActionDescriptor,
     ActionMismatch,
     Approved,
+    AskError,
+    AskSpec,
     Denied,
     Expired,
     InvalidGrant,
@@ -167,6 +169,19 @@ def _run_scenario(store_kind: str, scenario: dict[str, Any], tmp_path: Path) -> 
 
             if op == "start":
                 raw_action = args.get("action")
+                if expect.get("error"):
+                    with pytest.raises(AskError):
+                        core.start(
+                            store,
+                            policy,
+                            client_id=args["client_id"],
+                            scope=args["scope"],
+                            resource=args["resource"],
+                            verification_uri=args["verification_uri"],
+                            now=args.get("now"),
+                            ask=AskSpec.from_dict(args["ask"]),
+                        )
+                    continue
                 device_code, link_secret, response = core.start(
                     store,
                     policy,
@@ -178,7 +193,10 @@ def _run_scenario(store_kind: str, scenario: dict[str, Any], tmp_path: Path) -> 
                     purpose=args.get("purpose", "connect"),
                     summary=args.get("summary"),
                     action=ActionDescriptor.from_dict(raw_action) if raw_action else None,
+                    ask=AskSpec.from_dict(args["ask"]) if "ask" in args else None,
                 )
+                if "kind" in expect:
+                    assert response.get("kind") == expect["kind"], ctx
                 state["device_code"] = device_code
                 state["link_secret"] = link_secret
                 state["user_code"] = response.get("user_code", "")
@@ -233,6 +251,16 @@ def _run_scenario(store_kind: str, scenario: dict[str, Any], tmp_path: Path) -> 
                 assert session is not None, ctx
                 ok = core.approve(store, session, payload=args.get("payload"), now=args.get("now"))
                 assert ok is expect["ok"], ctx
+
+            elif op == "answer":
+                session = store.get_by_device_hash(core._hash(state["device_code"])) or state["session"]
+                assert session is not None, ctx
+                if expect.get("error"):
+                    with pytest.raises(AskError):
+                        core.answer(store, session, args["answer"], now=args.get("now"))
+                else:
+                    ok = core.answer(store, session, args["answer"], now=args.get("now"))
+                    assert ok is expect["ok"], ctx
 
             elif op == "deny":
                 session = store.get_by_device_hash(core._hash(state["device_code"])) or state["session"]

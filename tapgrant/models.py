@@ -21,6 +21,7 @@ from ._spec import (
     GrantPurpose,
     RevRank,
 )
+from .ask import AskSpec
 
 
 class DeviceState(str, Enum):
@@ -157,6 +158,11 @@ class DeviceSession:
     def summary(self) -> str | None:
         said = self.meta.get("summary")
         return str(said) if said else None
+
+    @property
+    def ask(self) -> AskSpec | None:
+        raw = self.meta.get("ask")
+        return AskSpec.from_dict(raw) if isinstance(raw, dict) else None
 
     @property
     def effects(self) -> list[Effect]:

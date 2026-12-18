@@ -17,6 +17,7 @@ import {
   DeviceState,
   ERROR_STATUS_CODES,
   Policy,
+  getSessionAsk,
   StoreFullError,
   normalizeEffect,
   type ApprovalContext,
@@ -26,6 +27,7 @@ import {
   type PageDetails,
 } from "./models.ts";
 import {
+  answer,
   approve,
   constantTimeEqual,
   currentTimestamp,
@@ -44,6 +46,7 @@ import {
   type AuditEventType,
   type EventSink,
 } from "./events.ts";
+import { AskError, askFromDict, validateAnswer, type AskSpec } from "./ask.ts";
 import {
   renderApprovalPage,
   renderApprovedPage,
@@ -113,6 +116,7 @@ export interface TapGrantOptions {
 
 interface ParsedBody {
   fields: Record<string, string>;
+  multi: Record<string, string[]>;
   rawJson: Record<string, unknown> | null;
 }
 
@@ -168,7 +172,7 @@ async function parseRequestBody(request: Request): Promise<ParsedBody | null> {
 
   if (contentType.includes("application/json")) {
     if (!text.trim()) {
-      return { fields: {}, rawJson: {} };
+      return { fields: {}, multi: {}, rawJson: {} };
     }
     let parsed: unknown;
     try {
@@ -186,14 +190,16 @@ async function parseRequestBody(request: Request): Promise<ParsedBody | null> {
         fields[k] = v;
       }
     }
-    return { fields, rawJson: obj };
+    return { fields, multi: {}, rawJson: obj };
   }
 
   // Default to application/x-www-form-urlencoded (RFC 8628 standard).
   const params = new URLSearchParams(text);
   const counts = new Map<string, number>();
   const fields: Record<string, string> = {};
+  const multi: Record<string, string[]> = {};
   for (const [k, v] of params.entries()) {
+    (multi[k] ??= []).push(v);
     const c = (counts.get(k) ?? 0) + 1;
     counts.set(k, c);
     if (c === 1) {
@@ -203,7 +209,7 @@ async function parseRequestBody(request: Request): Promise<ParsedBody | null> {
       delete fields[k];
     }
   }
-  return { fields, rawJson: null };
+  return { fields, multi, rawJson: null };
 }
 
 /**
@@ -524,6 +530,27 @@ export class TapGrant {
       }
     }
 
+    let ask: AskSpec | undefined;
+    const rawAsk = parsed.rawJson?.["ask"] ?? undefined;
+    let askInput: unknown = rawAsk;
+    if (askInput === undefined && parsed.fields["ask"]) {
+      try {
+        askInput = JSON.parse(parsed.fields["ask"]);
+      } catch {
+        return this.jsonError("invalid_request", "ask must be valid JSON");
+      }
+    }
+    if (askInput !== undefined && askInput !== null) {
+      try {
+        ask = askFromDict(askInput);
+      } catch (err) {
+        if (err instanceof AskError) {
+          return this.jsonError("invalid_request", err.message);
+        }
+        throw err;
+      }
+    }
+
     const nowTs = this.now();
     await this.maybeExpire(nowTs);
 
@@ -538,6 +565,7 @@ export class TapGrant {
         purpose,
         summary,
         effects,
+        ask,
       });
     } catch (err) {
       if (err instanceof StoreFullError) {
@@ -679,7 +707,7 @@ export class TapGrant {
         return this.plainResponse("login required", 403);
       }
       choice = parsed.fields["choice"] ?? "";
-      if (choice !== "yes" && choice !== "no") {
+      if (choice !== "yes" && choice !== "no" && choice !== "answer") {
         return this.plainResponse("choice must be yes or no", 400);
       }
       if (this.isPersonCodeLocked(person.id, nowTs)) {
@@ -714,7 +742,7 @@ export class TapGrant {
         return this.plainResponse("login required", 403);
       }
       choice = parsed.fields["choice"] ?? "";
-      if (choice !== "yes" && choice !== "no") {
+      if (choice !== "yes" && choice !== "no" && choice !== "answer") {
         return this.plainResponse("choice must be yes or no", 400);
       }
       if (this.policy.codeMode === "type_in") {
@@ -742,6 +770,25 @@ export class TapGrant {
           }
           return this.plainResponse("user code does not match", 400);
         }
+      }
+    }
+
+    const askSpec = getSessionAsk(session);
+    if ((askSpec === null) === (choice === "answer")) {
+      return this.plainResponse("choice does not match request kind", 400);
+    }
+    let rawAnswer: Record<string, unknown> | null = null;
+    if (askSpec !== null && choice === "answer") {
+      rawAnswer = askSpec.free_text
+        ? { text: parsed.fields["text"] ?? "" }
+        : { selected: parsed.multi["selected"] ?? [] };
+      try {
+        validateAnswer(askSpec, rawAnswer);
+      } catch (err) {
+        if (err instanceof AskError) {
+          return this.plainResponse(err.message, 400);
+        }
+        throw err;
       }
     }
 
@@ -773,17 +820,21 @@ export class TapGrant {
         });
       }
 
-      const payload = await this.onApprove(current, {
-        session: current,
-        personId: person.id,
-        personData: person.data ?? {},
-      });
-
-      const mergedPayload: GrantToken = {
-        person_id: person.id,
-        ...(payload ?? {}),
-      };
-      const ok = await approve(this.store, current, mergedPayload, nowTs);
+      let ok: boolean;
+      if (rawAnswer !== null) {
+        ok = await answer(this.store, current, rawAnswer, nowTs);
+      } else {
+        const payload = await this.onApprove(current, {
+          session: current,
+          personId: person.id,
+          personData: person.data ?? {},
+        });
+        const mergedPayload: GrantToken = {
+          person_id: person.id,
+          ...(payload ?? {}),
+        };
+        ok = await approve(this.store, current, mergedPayload, nowTs);
+      }
       if (!ok) {
         return this.plainResponse("session expired", 409, {
           "Set-Cookie": this.formatCookie(""),
@@ -845,6 +896,17 @@ export class TapGrant {
     }
     switch (result.status) {
       case "approved":
+        if (getSessionAsk(result.session) !== null) {
+          return this.jsonResponse(
+            {
+              status: "answered",
+              state: "answered",
+              answer: result.payload?.["answer"] ?? null,
+              answered_at: result.session.answeredAt,
+            },
+            200,
+          );
+        }
         return this.jsonResponse(
           { status: "approved", ...(result.payload ?? {}) },
           200,

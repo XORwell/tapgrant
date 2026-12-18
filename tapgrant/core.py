@@ -23,6 +23,7 @@ from ._spec import (
     USER_CODE_SEPARATOR,
 )
 from .action import ActionDescriptor, digests_match
+from .ask import AskError, AskSpec
 from .models import (
     ActionMismatch,
     Approved,
@@ -91,6 +92,7 @@ def start(
     summary: str | None = None,
     action: ActionDescriptor | None = None,
     preview: ApprovalPreview | None = None,
+    ask: AskSpec | None = None,
 ) -> tuple[str, str, dict[str, Any]]:
     """Begin a new device authorization session.
 
@@ -100,6 +102,8 @@ def start(
     `action` optionally binds the approval to one exact immutable action
     (see :mod:`tapgrant.action`); its digest is stored on the session and
     echoed in the response as ``action_digest``.
+    `ask` turns the session into a structured question (see
+    :mod:`tapgrant.ask`); the answer is returned via :func:`answer` and poll.
 
     Returns (device_code, link_secret, public_response_dict).
     """
@@ -134,6 +138,9 @@ def start(
         preview.check_binding(meta.get("action_digest"))
         meta["preview"] = preview.capped().to_dict()
 
+    if ask is not None:
+        meta["ask"] = ask.to_dict()
+
     session = DeviceSession(
         device_hash=_hash(device_code),
         link_hash=link_hash,
@@ -163,6 +170,8 @@ def start(
         response["user_code"] = user_code
     if action is not None:
         response["action_digest"] = meta["action_digest"]
+    if ask is not None:
+        response["kind"] = "ask"
     return device_code, link_secret, response
 
 
@@ -271,6 +280,23 @@ def deny(
 ) -> bool:
     """Atomically deny a waiting, unexpired session. Returns True if applied."""
     return _decide(store, session, DeviceState.DENIED, None, now)
+
+
+def answer(
+    store: DeviceStore,
+    session: DeviceSession,
+    raw_answer: Any,
+    now: int | None = None,
+) -> bool:
+    """Validate and record the human's answer to an ``ask`` session.
+
+    Raises :class:`~tapgrant.ask.AskError` for a malformed or oversized answer
+    (the session stays waiting). Returns True if the answer was applied.
+    """
+    spec = session.ask
+    if spec is None:
+        raise AskError("session is not an ask session")
+    return approve(store, session, payload={"answer": spec.validate_answer(raw_answer)}, now=now)
 
 
 def poll(

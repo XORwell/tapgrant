@@ -32,6 +32,7 @@ export {
   type MemoryStoreOptions,
 } from "./store.ts";
 export {
+  answer,
   approve,
   base64UrlEncode,
   constantTimeEqual,
@@ -105,6 +106,15 @@ export {
   type ChangeKind,
   type FieldChange,
 } from "./preview.ts";
+export {
+  AskError,
+  askFromDict,
+  askToDict,
+  validateAnswer,
+  type AskAnswer,
+  type AskOption,
+  type AskSpec,
+} from "./ask.ts";
 export {
   escapeHtml,
   renderApprovalPage,

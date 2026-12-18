@@ -18,6 +18,7 @@ import {
   type RevRank,
   type SessionState,
 } from "./spec.ts";
+import { askFromDict, type AskSpec } from "./ask.ts";
 
 export { REV_LABELS };
 export type { CodeMode, ErrorCode, GrantPurpose, LinkMode, PolicyName, RevRank, SessionState };
@@ -210,6 +211,11 @@ export function getSessionPurpose(session: DeviceSession): GrantPurpose {
   return session.meta["purpose"] === "step_up" ? "step_up" : "connect";
 }
 
+export function getSessionAsk(session: DeviceSession): AskSpec | null {
+  const raw = session.meta["ask"];
+  return raw !== null && typeof raw === "object" && !Array.isArray(raw) ? askFromDict(raw) : null;
+}
+
 export function getSessionSummary(session: DeviceSession): string | null {
   const val = session.meta["summary"];
   return typeof val === "string" && val.length > 0 ? val : null;
@@ -237,6 +243,7 @@ export interface DeviceAuthorizationResponse {
   expires_in: number;
   interval: number;
   purpose: GrantPurpose;
+  kind?: "ask";
 }
 
 export interface IssuedDevice {

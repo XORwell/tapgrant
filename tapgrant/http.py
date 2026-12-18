@@ -21,6 +21,7 @@ from ._spec import (
     GRANT_PURPOSES,
     SECURITY_HEADERS,
 )
+from .ask import AskError, AskSpec
 from .events import EventSink, create_event, emit_event
 from .models import (
     Approved,
@@ -363,6 +364,19 @@ class TapGrant:
                     return self._json_error("invalid_request", "effects must be a JSON list", 400)
                 effects = [Effect.from_dict(item) for item in parsed_effects if isinstance(item, dict)]
 
+        ask: AskSpec | None = None
+        raw_ask: Any = raw_json.get("ask") if raw_json is not None else None
+        if raw_ask is None and "ask" in form:
+            try:
+                raw_ask = json.loads(self._one(form, "ask"))
+            except ValueError:
+                return self._json_error("invalid_request", "ask must be valid JSON", 400)
+        if raw_ask is not None:
+            try:
+                ask = AskSpec.from_dict(raw_ask)
+            except AskError as err:
+                return self._json_error("invalid_request", str(err), 400)
+
         self._maybe_expire()
         try:
             device_code, _, response = core.start(
@@ -375,6 +389,7 @@ class TapGrant:
                 effects=effects,
                 purpose=purpose,
                 summary=summary,
+                ask=ask,
             )
         except StoreFullError:
             return self._json_error("slow_down", "too many active device sessions", 429)
@@ -477,7 +492,7 @@ class TapGrant:
                 return Response(status=403, body="login required", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
             person_id, _person_data = person
             choice = self._one(form, "choice")
-            if choice not in ("yes", "no"):
+            if choice not in ("yes", "no", "answer"):
                 return Response(status=400, body="choice must be yes or no", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
             if self._is_person_code_locked(person_id):
                 return Response(
@@ -517,7 +532,7 @@ class TapGrant:
             person_id, _person_data = person
 
             choice = self._one(form, "choice")
-            if choice not in ("yes", "no"):
+            if choice not in ("yes", "no", "answer"):
                 return Response(status=400, body="choice must be yes or no", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
 
             if self.code_mode == "type_in":
@@ -540,6 +555,17 @@ class TapGrant:
                             content_type="text/plain",
                         )
                     return Response(status=400, body="user code does not match", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
+
+        ask_spec = session.ask
+        if (ask_spec is None) == (choice == "answer"):
+            return Response(status=400, body="choice does not match request kind", headers=dict(_PLAIN_HEADERS), content_type="text/plain")
+        raw_answer: dict[str, Any] | None = None
+        if ask_spec is not None and choice == "answer":
+            raw_answer = {"text": self._one(form, "text")} if ask_spec.free_text else {"selected": form.get("selected", [])}
+            try:
+                ask_spec.validate_answer(raw_answer)
+            except AskError as err:
+                return Response(status=400, body=str(err), headers=dict(_PLAIN_HEADERS), content_type="text/plain")
 
         device_hash = session.device_hash
         with self._state_lock:
@@ -575,8 +601,12 @@ class TapGrant:
                 )
 
             current.meta["person_id"] = person_id
-            payload = self.on_approved(current)
-            if not core.approve(self.store, current, payload={"person_id": person_id, **(payload or {})}):
+            if raw_answer is not None:
+                applied = core.answer(self.store, current, raw_answer)
+            else:
+                payload = self.on_approved(current)
+                applied = core.approve(self.store, current, payload={"person_id": person_id, **(payload or {})})
+            if not applied:
                 return Response(
                     status=409,
                     body="session expired",
@@ -632,6 +662,17 @@ class TapGrant:
                     result="rejected",
                     **self._event_attributes(audit_session),
                 )
+        if isinstance(result, Approved) and result.session.ask is not None:
+            return Response(
+                status=200,
+                body={
+                    "status": "answered",
+                    "state": "answered",
+                    "answer": (result.payload or {}).get("answer"),
+                    "answered_at": result.session.answered_at,
+                },
+                headers=dict(_JSON_HEADERS),
+            )
         if isinstance(result, Approved):
             return Response(
                 status=200,

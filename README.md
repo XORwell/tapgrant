@@ -766,6 +766,23 @@ and ADRs [0007](docs/adr/0007-delegated-approval.md),
 [0008](docs/adr/0008-multi-party-approval.md), and
 [0009](docs/adr/0009-authorization-budgets.md).
 
+## Ask the human a question
+
+Besides yes/no approval, an agent can send a structured question (`ask`): either 2–10 labelled `options` (optionally `multi_select`) or `free_text`, plus an optional `context`. The human answers on the same protected page (seat cookie, compare code, login). The agent polls `/token` and gets the answer exactly once.
+
+```python
+resp = tapgrant.serve("POST", "/oauth/device", {}, {"Content-Type": "application/json"}, json.dumps({
+    "client_id": "agent-1", "scope": "ask", "resource": "https://api.example",
+    "ask": {"question": "Deploy to which environment?", "context": "Release 1.2",
+            "options": [{"id": "staging", "label": "Staging"}, {"id": "prod", "label": "Production"}]},
+}).encode())
+# human taps an option; the agent then polls POST /oauth/token:
+# 200 {"status": "answered", "state": "answered", "answer": {"selected": ["prod"]}, "answered_at": 1700000000}
+# free text answers look like {"text": "..."}; "I won't answer" -> access_denied; no answer -> expired_token
+```
+
+Limits (question 280, context 500, option label 100, free text 2000 characters) live in `spec/protocol.json`; oversized or unknown answers are rejected server-side and the session stays waiting. A second fetch returns `invalid_grant`. In core code use `core.start(..., ask=AskSpec(...))` and `core.answer(...)` (TypeScript: `startDevice({ ask })`, `answer()`).
+
 ## Endpoints
 
 | Method | Path | Purpose |
@@ -773,7 +790,7 @@ and ADRs [0007](docs/adr/0007-delegated-approval.md),
 | `POST` | `/oauth/device` | Start a device session |
 | `GET`  | `/oauth/connect?c=<link_secret>` | Redeem the single-use link for a browser seat |
 | `GET`  | `/oauth/connect` | Show the approval page |
-| `POST` | `/oauth/connect` | Human approves or denies |
+| `POST` | `/oauth/connect` | Human approves, denies or answers (`choice=yes\|no\|answer`) |
 | `POST` | `/oauth/token` | Device polls for the result |
 
 ## Using tapgrant from TypeScript, Go, Rust, PHP, or other languages
@@ -961,7 +978,7 @@ while (true) {
 
 ### Implementing natively in another language (verified by `spec/conformance.json`)
 
-Want a native Go, Rust, or PHP server without running the sidecar? Start from [`spec/protocol.json`](spec/protocol.json) and validate your implementation against the 13 scenarios in [`spec/conformance.json`](spec/conformance.json). Expose the **3 core endpoints**:
+Want a native Go, Rust, or PHP server without running the sidecar? Start from [`spec/protocol.json`](spec/protocol.json) and validate your implementation against the 21 scenarios in [`spec/conformance.json`](spec/conformance.json). Expose the **3 core endpoints**:
 
 1. `POST /oauth/device` — mint `device_code`, `link_secret`, and optional `user_code`; store the session in `waiting` state and return the RFC 8628 JSON payload.
 2. `GET` / `POST /oauth/connect` — redeem `?c=<link_secret>` into a browser seat cookie, render the approval page (showing the compare code and human-readable `R`/`C`/`I` effects), and record `approved` (with your app's token payload) or `denied`.

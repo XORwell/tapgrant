@@ -19,6 +19,7 @@ import {
   type Effect,
   type GrantToken,
   type IssuedDevice,
+  getSessionAsk,
   type PollResult,
 } from "./models.ts";
 import type { DeviceStore } from "./store.ts";
@@ -30,6 +31,7 @@ import {
   digestsMatch,
   type ActionDescriptor,
 } from "./action.ts";
+import { AskError, askToDict, validateAnswer, type AskSpec } from "./ask.ts";
 import {
   checkPreviewBinding,
   previewToDict,
@@ -171,6 +173,7 @@ export interface StartDeviceOptions {
   summary?: string;
   action?: ActionDescriptor;
   preview?: ApprovalPreview;
+  ask?: AskSpec;
 }
 
 /**
@@ -232,6 +235,10 @@ export async function startDevice(
     meta["preview"] = previewToDict(options.preview);
   }
 
+  if (options.ask) {
+    meta["ask"] = askToDict(options.ask);
+  }
+
   const session: DeviceSession = {
     deviceHash: await sha256Hex(deviceCode),
     linkHash,
@@ -270,6 +277,10 @@ export async function startDevice(
   }
   if (options.action) {
     (response as { action_digest?: string }).action_digest = meta["action_digest"] as string;
+  }
+
+  if (options.ask) {
+    response.kind = "ask";
   }
 
   return { deviceCode, linkSecret, response, session };
@@ -414,6 +425,23 @@ export async function approve(
   now?: number,
 ): Promise<boolean> {
   return decide(store, session, DeviceState.APPROVED, payload, now);
+}
+
+/**
+ * Validate and record the human's answer to an `ask` session.
+ * Throws AskError for a malformed or oversized answer (session stays waiting).
+ */
+export async function answer(
+  store: DeviceStore,
+  session: DeviceSession,
+  rawAnswer: unknown,
+  now?: number,
+): Promise<boolean> {
+  const spec = getSessionAsk(session);
+  if (!spec) {
+    throw new AskError("session is not an ask session");
+  }
+  return approve(store, session, { answer: validateAnswer(spec, rawAnswer) }, now);
 }
 
 /**

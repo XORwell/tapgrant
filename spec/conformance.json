@@ -920,6 +920,579 @@
           }
         }
       ]
+    },
+    {
+      "id": "ask_options_happy_path",
+      "description": "Single-select ask: answer once, fetched exactly once",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_ask",
+            "scope": "ask",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000,
+            "ask": {
+              "question": "Where to deploy?",
+              "options": [
+                {
+                  "id": "staging",
+                  "label": "Staging"
+                },
+                {
+                  "id": "prod",
+                  "label": "Production"
+                },
+                {
+                  "id": "dev",
+                  "label": "Dev"
+                }
+              ],
+              "context": "Release 1.2"
+            }
+          },
+          "expect": {
+            "kind": "ask"
+          }
+        },
+        {
+          "op": "poll",
+          "args": {
+            "client_id": "cli_ask",
+            "now": 1006
+          },
+          "expect": {
+            "result": "pending"
+          }
+        },
+        {
+          "op": "answer",
+          "args": {
+            "answer": {
+              "selected": [
+                "prod"
+              ]
+            },
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "poll",
+          "args": {
+            "client_id": "cli_ask",
+            "now": 1020
+          },
+          "expect": {
+            "result": "approved",
+            "payload": {
+              "answer": {
+                "selected": [
+                  "prod"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "op": "poll",
+          "args": {
+            "client_id": "cli_ask",
+            "now": 1030
+          },
+          "expect": {
+            "result": "invalid_grant"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask_multi_select",
+      "description": "Multi-select answers are normalised to declared option order",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_ask",
+            "scope": "ask",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000,
+            "ask": {
+              "question": "Which repos?",
+              "options": [
+                {
+                  "id": "staging",
+                  "label": "Staging"
+                },
+                {
+                  "id": "prod",
+                  "label": "Production"
+                },
+                {
+                  "id": "dev",
+                  "label": "Dev"
+                }
+              ],
+              "multi_select": true
+            }
+          },
+          "expect": {
+            "kind": "ask"
+          }
+        },
+        {
+          "op": "answer",
+          "args": {
+            "answer": {
+              "selected": [
+                "dev",
+                "staging"
+              ]
+            },
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "poll",
+          "args": {
+            "client_id": "cli_ask",
+            "now": 1020
+          },
+          "expect": {
+            "result": "approved",
+            "payload": {
+              "answer": {
+                "selected": [
+                  "staging",
+                  "dev"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask_free_text",
+      "description": "Free-text answer",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_ask",
+            "scope": "ask",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000,
+            "ask": {
+              "question": "Subject line?",
+              "free_text": true
+            }
+          },
+          "expect": {
+            "kind": "ask"
+          }
+        },
+        {
+          "op": "answer",
+          "args": {
+            "answer": {
+              "text": "Fix login redirect"
+            },
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "poll",
+          "args": {
+            "client_id": "cli_ask",
+            "now": 1020
+          },
+          "expect": {
+            "result": "approved",
+            "payload": {
+              "answer": {
+                "text": "Fix login redirect"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask_deny",
+      "description": "Human declines to answer",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_ask",
+            "scope": "ask",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000,
+            "ask": {
+              "question": "Where to deploy?",
+              "options": [
+                {
+                  "id": "staging",
+                  "label": "Staging"
+                },
+                {
+                  "id": "prod",
+                  "label": "Production"
+                },
+                {
+                  "id": "dev",
+                  "label": "Dev"
+                }
+              ]
+            }
+          },
+          "expect": {
+            "kind": "ask"
+          }
+        },
+        {
+          "op": "deny",
+          "args": {
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "poll",
+          "args": {
+            "client_id": "cli_ask",
+            "now": 1020
+          },
+          "expect": {
+            "result": "denied"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask_expiry",
+      "description": "Unanswered ask expires",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_ask",
+            "scope": "ask",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000,
+            "ask": {
+              "question": "Where to deploy?",
+              "options": [
+                {
+                  "id": "staging",
+                  "label": "Staging"
+                },
+                {
+                  "id": "prod",
+                  "label": "Production"
+                },
+                {
+                  "id": "dev",
+                  "label": "Dev"
+                }
+              ]
+            }
+          },
+          "expect": {
+            "kind": "ask"
+          }
+        },
+        {
+          "op": "poll",
+          "args": {
+            "client_id": "cli_ask",
+            "now": 1700
+          },
+          "expect": {
+            "result": "expired"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask_invalid_answers",
+      "description": "Unknown, duplicate, multiple (single-select) and oversized answers are rejected and leave the session waiting",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_ask",
+            "scope": "ask",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000,
+            "ask": {
+              "question": "Where to deploy?",
+              "options": [
+                {
+                  "id": "staging",
+                  "label": "Staging"
+                },
+                {
+                  "id": "prod",
+                  "label": "Production"
+                },
+                {
+                  "id": "dev",
+                  "label": "Dev"
+                }
+              ]
+            }
+          },
+          "expect": {
+            "kind": "ask"
+          }
+        },
+        {
+          "op": "answer",
+          "args": {
+            "answer": {
+              "selected": [
+                "nope"
+              ]
+            },
+            "now": 1010
+          },
+          "expect": {
+            "error": true
+          }
+        },
+        {
+          "op": "answer",
+          "args": {
+            "answer": {
+              "selected": [
+                "prod",
+                "dev"
+              ]
+            },
+            "now": 1010
+          },
+          "expect": {
+            "error": true
+          }
+        },
+        {
+          "op": "answer",
+          "args": {
+            "answer": {
+              "selected": []
+            },
+            "now": 1010
+          },
+          "expect": {
+            "error": true
+          }
+        },
+        {
+          "op": "poll",
+          "args": {
+            "client_id": "cli_ask",
+            "now": 1020
+          },
+          "expect": {
+            "result": "pending"
+          }
+        },
+        {
+          "op": "answer",
+          "args": {
+            "answer": {
+              "selected": [
+                "dev"
+              ]
+            },
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "poll",
+          "args": {
+            "client_id": "cli_ask",
+            "now": 1030
+          },
+          "expect": {
+            "result": "approved",
+            "payload": {
+              "answer": {
+                "selected": [
+                  "dev"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask_oversized_free_text",
+      "description": "Free-text over the spec limit is rejected",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_ask",
+            "scope": "ask",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000,
+            "ask": {
+              "question": "Subject line?",
+              "free_text": true
+            }
+          },
+          "expect": {
+            "kind": "ask"
+          }
+        },
+        {
+          "op": "answer",
+          "args": {
+            "answer": {
+              "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            "now": 1010
+          },
+          "expect": {
+            "error": true
+          }
+        },
+        {
+          "op": "answer",
+          "args": {
+            "answer": {
+              "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            "now": 1010
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "poll",
+          "args": {
+            "client_id": "cli_ask",
+            "now": 1020
+          },
+          "expect": {
+            "result": "approved",
+            "payload": {
+              "answer": {
+                "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ask_invalid_spec",
+      "description": "Invalid ask specs are rejected at start",
+      "policy": "compare_code",
+      "steps": [
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_ask",
+            "scope": "ask",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000,
+            "ask": {
+              "question": "Q?",
+              "options": [
+                {
+                  "id": "a",
+                  "label": "A"
+                }
+              ]
+            }
+          },
+          "expect": {
+            "error": true
+          }
+        },
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_ask",
+            "scope": "ask",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000,
+            "ask": {
+              "question": "Q?",
+              "options": [
+                {
+                  "id": "staging",
+                  "label": "Staging"
+                },
+                {
+                  "id": "prod",
+                  "label": "Production"
+                },
+                {
+                  "id": "dev",
+                  "label": "Dev"
+                }
+              ],
+              "free_text": true
+            }
+          },
+          "expect": {
+            "error": true
+          }
+        },
+        {
+          "op": "start",
+          "args": {
+            "client_id": "cli_ask",
+            "scope": "ask",
+            "resource": "https://example.com/api",
+            "verification_uri": "https://example.com/connect",
+            "now": 1000,
+            "ask": {
+              "question": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+              "free_text": true
+            }
+          },
+          "expect": {
+            "error": true
+          }
+        }
+      ]
     }
   ],
   "action_scenarios": [

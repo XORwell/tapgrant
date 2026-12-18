@@ -43,6 +43,16 @@ export const ACTION_DESCRIPTOR = {
   "canonicalization": "RFC 8785 (JCS) restricted subset: no floats; object keys sorted by Unicode code point; monetary values as integer minor units plus currency string"
 } as const;
 
+export const ASK_LIMITS = {
+  "question_max": 280,
+  "context_max": 500,
+  "option_id_max": 64,
+  "option_label_max": 100,
+  "options_min": 2,
+  "options_max": 10,
+  "free_text_max": 2000
+} as const;
+
 export const LINK_MODES = ["single_use", "multi_use", "none"] as const;
 export const CODE_MODES = ["none", "compare_only", "type_in"] as const;
 export const GRANT_PURPOSES = ["connect", "step_up"] as const;

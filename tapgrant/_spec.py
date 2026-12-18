@@ -29,6 +29,16 @@ ACTION_DESCRIPTOR_VERSION: int = 1
 ACTION_DESCRIPTOR_REQUIRED: tuple[str, ...] = ("action_id", "action_type", "operation", "client_id", "resource")
 ACTION_DESCRIPTOR_OPTIONAL: tuple[str, ...] = ("agent_id", "identity", "target", "payload_digest", "expires_at")
 
+ASK_LIMITS: dict[str, int] = {
+    "question_max": 280,
+    "context_max": 500,
+    "option_id_max": 64,
+    "option_label_max": 100,
+    "options_min": 2,
+    "options_max": 10,
+    "free_text_max": 2000,
+}
+
 LINK_MODES: tuple[str, ...] = ("single_use", "multi_use", "none")
 CODE_MODES: tuple[str, ...] = ("none", "compare_only", "type_in")
 GRANT_PURPOSES: tuple[str, ...] = ("connect", "step_up")

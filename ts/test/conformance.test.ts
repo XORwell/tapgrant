@@ -15,7 +15,10 @@ import {
   TapGrant,
   USER_CODE,
   Policy,
+  AskError,
   actionDigest,
+  answer,
+  askFromDict,
   approve,
   canonicalizeDescriptor,
   constantTimeEqual,
@@ -209,9 +212,9 @@ describe("conformance: action_vectors", () => {
   });
 });
 
-describe("conformance: all 13 scenarios", () => {
-  it("loads all 13 scenarios from spec/conformance.json", () => {
-    assert.equal(conformance.scenarios.length, 13);
+describe("conformance: all 21 scenarios", () => {
+  it("loads all 21 scenarios from spec/conformance.json", () => {
+    assert.equal(conformance.scenarios.length, 21);
   });
 
   for (const [storeLabel, makeStore] of [
@@ -244,6 +247,22 @@ describe("conformance: all 13 scenarios", () => {
 
           switch (step.op) {
             case "start": {
+              if (expect["error"]) {
+                await assert.rejects(
+                  async () =>
+                    startDevice(store, policy, {
+                      clientId: String(args["client_id"]),
+                      scope: String(args["scope"]),
+                      resource: String(args["resource"]),
+                      verificationUri: String(args["verification_uri"]),
+                      now: typeof args["now"] === "number" ? args["now"] : undefined,
+                      ask: askFromDict(args["ask"]),
+                    }),
+                  AskError,
+                  ctx,
+                );
+                break;
+              }
               const issued = await startDevice(store, policy, {
                 clientId: String(args["client_id"]),
                 scope: String(args["scope"]),
@@ -252,7 +271,11 @@ describe("conformance: all 13 scenarios", () => {
                 now: typeof args["now"] === "number" ? args["now"] : undefined,
                 purpose: (args["purpose"] as GrantPurpose | undefined) ?? "connect",
                 summary: typeof args["summary"] === "string" ? args["summary"] : undefined,
+                ask: "ask" in args ? askFromDict(args["ask"]) : undefined,
               });
+              if ("kind" in expect) {
+                assert.equal(issued.response.kind, expect["kind"], ctx);
+              }
               state.deviceCode = issued.deviceCode;
               state.linkSecret = issued.linkSecret;
               state.userCode = issued.response.user_code ?? "";
@@ -350,6 +373,20 @@ describe("conformance: all 13 scenarios", () => {
                 typeof args["now"] === "number" ? args["now"] : undefined,
               );
               assert.equal(ok, expect["ok"], ctx);
+              break;
+            }
+
+            case "answer": {
+              const session =
+                (await store.getByDeviceHash(await sha256Hex(state.deviceCode))) ??
+                state.session;
+              assert.ok(session !== null, ctx);
+              const now = typeof args["now"] === "number" ? args["now"] : undefined;
+              if (expect["error"]) {
+                await assert.rejects(() => answer(store, session, args["answer"], now), AskError, ctx);
+              } else {
+                assert.equal(await answer(store, session, args["answer"], now), expect["ok"], ctx);
+              }
               break;
             }
 
